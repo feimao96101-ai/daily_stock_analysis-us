@@ -143,11 +143,24 @@ def fetch_snapshot_with_fallback(
 def _fetch_us_snapshot_with_fallback(
     required_columns: list[str] | None = None,
 ) -> pd.DataFrame:
-    """Fetch US equity snapshot via yfinance adapter."""
-    from src.services.screening.snapshot_us import fetch_us_snapshot
+    """Fetch the US equity snapshot.
 
-    universe_source = "env" if os.getenv("SCREENING_US_TICKERS", "").strip() else "default"
-    df = fetch_us_snapshot(universe_source=universe_source)
+    [美股定制] Primary: the local S&P 500 daily cache (data/us_daily, ~500 tickers,
+    no network, sub-second). Fallback only when the cache file is missing: the old
+    live yfinance adapter (default top-50 list or SCREENING_US_TICKERS).
+    """
+    from src.services.screening import us_daily_cache
+
+    if us_daily_cache.cache_available():
+        df = us_daily_cache.build_snapshot()
+    else:
+        from src.services.screening.snapshot_us import fetch_us_snapshot
+
+        logger.warning("US daily cache missing (%s); falling back to live yfinance snapshot",
+                       us_daily_cache.DEFAULT_DAILY_FILE)
+        universe_source = "env" if os.getenv("SCREENING_US_TICKERS", "").strip() else "default"
+        df = fetch_us_snapshot(universe_source=universe_source)
+        df.attrs.setdefault("source_errors", []).append("US daily cache missing; used live yfinance snapshot")
     missing = _missing_required_columns(df, required_columns or [])
     if missing:
         logger.warning("US snapshot missing columns: %s", ",".join(missing))

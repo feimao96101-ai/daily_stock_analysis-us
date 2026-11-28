@@ -8,6 +8,7 @@
      保持"只按拆股调整"口径与回补段一致（Massive adjusted=true 本身就是拆股调整口径）。
   3. 新行与前一日收盘比，单日涨跌超过 40% 且无拆股记录的，写进日志提醒人工复核（不阻断）。
   4. 先写临时文件再原子替换，保留上一版为 .prev；加锁防止并发。
+  5. 基本面缓存 fundamentals.json 超过 7 天则顺带刷新（选股快照用，失败不影响行情更新）。
 
 说明：
   - 新追加行的 adj_close 为空（Massive 不提供分红调整价）；adj_close 只在 yfinance 回补段有效。
@@ -164,12 +165,35 @@ def main() -> int:
         fd = os.open(LOCK, os.O_CREAT | os.O_EXCL | os.O_WRONLY)
     os.close(fd)
     try:
-        return run(data_path, args.dry_run)
+        code = run(data_path, args.dry_run)
     except Exception as exc:  # keep the existing file untouched on any failure
         log("error", error=f"{type(exc).__name__}: {exc}")
-        return 1
+        code = 1
     finally:
         LOCK.unlink(missing_ok=True)
+    if not args.dry_run and data_path == DATA:
+        refresh_fundamentals_if_stale()
+    return code
+
+
+FUNDAMENTALS = ROOT / "data" / "us_daily" / "fundamentals.json"
+
+
+def refresh_fundamentals_if_stale(max_age_days: float = 7.0) -> None:
+    """Weekly: shares/PE/PB used by the screening snapshot (non-fatal)."""
+    import subprocess
+
+    try:
+        age_days = (time.time() - FUNDAMENTALS.stat().st_mtime) / 86400 if FUNDAMENTALS.exists() else 1e9
+        if age_days < max_age_days:
+            return
+        result = subprocess.run(
+            [sys.executable, str(ROOT / "scripts" / "refresh_us_fundamentals.py"), "--time-budget", "900"],
+            capture_output=True, text=True, timeout=1200,
+        )
+        log("fundamentals_refresh", returncode=result.returncode, tail=(result.stdout or result.stderr)[-300:])
+    except Exception as exc:
+        log("fundamentals_refresh_error", error=f"{type(exc).__name__}: {exc}")
 
 
 def run(data_path: Path, dry_run: bool) -> int:

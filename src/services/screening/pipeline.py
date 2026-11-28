@@ -371,6 +371,10 @@ def screen(
             if collect_llm_candidate_context is None
             else collect_llm_candidate_context
         )
+        # [美股定制] Candidate context providers are Eastmoney/Akshare (A-share only);
+        # never send US tickers there.
+        if market == "us":
+            should_collect_candidate_context = False
         if should_collect_candidate_context:
             candidate_context_rows, candidate_context_errors = collect_candidate_context(
                 df_top,

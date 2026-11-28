@@ -196,6 +196,23 @@ def fetch_daily_history(
     normalized_code = _normalize_daily_code(code)
     normalized_lookback_days = int(lookback_days)
     src = _normalize_daily_source(source)
+    # [美股定制] US tickers never go to the A-share chain (tushare/tencent/sina/akshare/
+    # baostock): an explicit "yfinance" request fetches live; any other source reads the
+    # local S&P 500 cache first and falls back to yfinance.
+    from src.services.screening import us_daily_cache
+
+    if us_daily_cache.is_us_ticker(normalized_code) and src != "yfinance":
+        cached = us_daily_cache.get_history(normalized_code, lookback_days=normalized_lookback_days)
+        if cached is not None and not cached.empty:
+            cached.attrs.update({
+                "daily_requested_source": source,
+                "daily_source_order": [us_daily_cache.CACHE_SOURCE],
+                "daily_source_order_notes": [],
+                "source_errors": [],
+                "daily_source_health": {},
+            })
+            return cached
+        src = "yfinance"
     if src == "auto":
         sources: tuple[str, ...] = (
             ("tushare", "tencent", "sina", "akshare", "baostock")

@@ -39,7 +39,8 @@ US_CUSTOM_STRATEGIES = frozenset({
     "us_trend_following",
     "us_volume_breakout",
 })
-ORIGINAL_SCREENING_FILES = frozenset({"factor_mapping.py"})
+# us_daily_cache.py is an original DSA file ([美股定制] US screening reads the local cache).
+ORIGINAL_SCREENING_FILES = frozenset({"factor_mapping.py", "us_daily_cache.py"})
 
 
 def test_screening_modelflare_channel_uses_shared_default_endpoint() -> None:

@@ -1944,6 +1944,27 @@ def _build_screening_dsa_daily_history_fetcher() -> Optional[Callable[..., Any]]
         cache_ttl_seconds: float | None = None,
     ) -> Any:
         stale_dsa_history = None
+        # [美股定制] US tickers read the local S&P 500 daily cache first (no network).
+        # If a ticker is not cached, DSA's US route is used next and the native fallback
+        # is pinned to yfinance, so US tickers never reach A-share sources.
+        from src.services.screening import us_daily_cache
+
+        if us_daily_cache.is_us_ticker(code):
+            cached = _normalize_dsa_daily_history(
+                us_daily_cache.get_history(code, lookback_days=lookback_days)
+            )
+            if cached is not None and not cached.empty:
+                cached.attrs.update({
+                    "source": us_daily_cache.CACHE_SOURCE,
+                    "daily_source": us_daily_cache.CACHE_SOURCE,
+                    "daily_requested_source": source,
+                    "daily_source_order": [us_daily_cache.CACHE_SOURCE],
+                    "daily_source_order_notes": [],
+                    "source_errors": [],
+                    "daily_source_health": {},
+                })
+                return cached
+            source = "yfinance"
         try:
             dsa_df, dsa_source = get_dsa_daily_history(code, lookback_days=lookback_days)
             normalized = _normalize_dsa_daily_history(dsa_df)
@@ -3479,7 +3500,11 @@ def _get_dsa_search_service() -> Any:
 def get_dsa_daily_history(stock_code: str, *, lookback_days: int = 120) -> Tuple[Any, str]:
     from src.services.history_loader import load_history_df
 
-    normalized_code = _env_text(stock_code).zfill(6)
+    # [美股定制] Only pad pure-digit A-share codes. str.zfill also pads letters,
+    # which turned US tickers into fake A-share codes (NVDA -> 00NVDA, AMD -> 000AMD)
+    # and sent them through every A-share source.
+    raw_code = _env_text(stock_code).strip()
+    normalized_code = raw_code.zfill(6) if raw_code.isdigit() else raw_code.upper()
     days = max(int(lookback_days or 0), 30)
     return load_history_df(normalized_code, days=days)
 

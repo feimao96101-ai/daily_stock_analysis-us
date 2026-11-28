@@ -114,6 +114,7 @@ export type ScreeningStrategy = {
   analysisSkills?: string[];
   marketScope?: string[];
   market?: string;
+  maxOutput?: number | null;
 };
 
 export type ScreeningStrategiesResponse = {
@@ -225,6 +226,7 @@ export type ScreeningScreenResponse = {
   strategy?: string;
   market?: string;
   snapshotCount?: number;
+  snapshotTradingDate?: string | null;
   afterFilterCount?: number;
   llmRanked?: boolean;
   llmMarketView?: string;
@@ -255,6 +257,16 @@ export type ScreeningScreenResponse = {
   resultVariantApplied?: boolean;
   resultVariantPoolSize?: number;
   resultVariantRotatedSlots?: number;
+  funnel?: Array<{
+    filter: string;
+    before: number;
+    after: number;
+    removed: number;
+    removedPct: number;
+    suggestion?: string;
+    samples?: Array<{ name?: string; code?: string; value?: string }>;
+  }>;
+  strategyMaxOutput?: number | null;
 };
 
 export type ScreeningScreenAccepted = {
@@ -427,8 +439,8 @@ export const screeningApi = {
   async getHotspots(payload: { provider?: string; top?: number; refresh?: boolean; includeDetails?: boolean } = {}): Promise<ScreeningHotspotsResponse> {
     const response = await apiClient.get<Record<string, unknown>>('/api/v1/screening/hotspots', {
       params: {
-        provider: payload.provider || 'akshare',
-        top: payload.top ?? 12,
+        provider: payload.provider || 'us_gics',
+        top: payload.top ?? 11,
         refresh: payload.refresh ?? false,
         include_details: payload.includeDetails ?? false,
       },
@@ -457,7 +469,7 @@ export const screeningApi = {
       `/api/v1/screening/hotspots/${encodeURIComponent(payload.topic)}`,
       {
         params: {
-          provider: payload.provider || 'akshare',
+          provider: payload.provider || 'us_gics',
           refresh: payload.refresh ?? false,
           include_search: payload.includeSearch ?? false,
         },

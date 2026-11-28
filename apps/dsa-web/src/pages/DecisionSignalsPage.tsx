@@ -390,6 +390,8 @@ const DecisionSignalsPage: React.FC = () => {
   const actionLabels = useMemo(() => buildDecisionActionLabelMap(t), [t]);
   const { index: stockIndex } = useStockIndex();
   const [filters, setFilters] = useState<ListFilters>(() => getInitialFilters());
+  const latestSectionRef = useRef<HTMLDivElement>(null);
+  const resultsSectionRef = useRef<HTMLDivElement>(null);
   const [appliedFilters, setAppliedFilters] = useState<ListFilters>(() => getInitialFilters());
   const [page, setPage] = useState(1);
   const [items, setItems] = useState<DecisionSignalItem[]>([]);
@@ -664,8 +666,9 @@ const DecisionSignalsPage: React.FC = () => {
 
   const handleApplyFilters = (event: React.FormEvent) => {
     event.preventDefault();
-    setAppliedFilters(filters);
+    setAppliedFilters({ ...filters });
     setPage(1);
+    resultsSectionRef.current?.scrollIntoView?.({ block: 'start' });
   };
 
   const resetLatestView = useCallback(() => {
@@ -853,6 +856,7 @@ const DecisionSignalsPage: React.FC = () => {
     setTimelineFilters(nextTimeline.filters);
     void loadLatestForContext(nextContext);
     void loadTimelineForContext(nextContext, nextTimeline.filters);
+    latestSectionRef.current?.scrollIntoView?.({ block: 'start' });
   }, [activeStockContext, loadLatestForContext, loadTimelineForContext, timelineFilters]);
 
   const handleStockSubmit = useCallback((
@@ -1174,7 +1178,7 @@ const DecisionSignalsPage: React.FC = () => {
     ? [
       activeStockContext.displayCode ?? activeStockContext.code,
       activeStockContext.name,
-      activeStockContext.market,
+      activeStockContext.market ? getDecisionSignalMarketLabel(activeStockContext.market, t) : null,
     ].filter(Boolean).join(' / ')
     : null;
   const totalPages = Math.max(1, Math.ceil(total / PAGE_SIZE));
@@ -1223,8 +1227,9 @@ const DecisionSignalsPage: React.FC = () => {
               type="submit"
               className="btn-primary inline-flex h-11 items-center justify-center gap-2"
               disabled={!stockDraft.trim()}
+              aria-busy={latestLoading}
             >
-              <Search className="h-4 w-4" />
+              {latestLoading ? <RefreshCw className="h-4 w-4 animate-spin" /> : <Search className="h-4 w-4" />}
               {t('decisionSignals.stockContextApply')}
             </button>
             <button
@@ -1238,7 +1243,7 @@ const DecisionSignalsPage: React.FC = () => {
           </form>
 
           {activeStockLabel ? (
-            <p className="mt-3 text-sm text-secondary-text">
+            <p role="status" className="mt-3 text-sm text-secondary-text">
               {t('decisionSignals.stockContextCurrent', { stock: activeStockLabel })}
             </p>
           ) : (
@@ -1262,7 +1267,7 @@ const DecisionSignalsPage: React.FC = () => {
                   >
                     <span className="font-mono">{candidate.displayCode ?? candidate.code}</span>
                     {candidate.name ? <span className="ml-1 text-secondary-text">{candidate.name}</span> : null}
-                    {candidate.market ? <span className="ml-1 text-muted-text">/ {candidate.market}</span> : null}
+                    {candidate.market ? <span className="ml-1 text-muted-text">/ {getDecisionSignalMarketLabel(candidate.market, t)}</span> : null}
                   </button>
                 ))}
               </div>
@@ -1271,6 +1276,41 @@ const DecisionSignalsPage: React.FC = () => {
             <p className="mt-4 text-sm text-secondary-text">{t('decisionSignals.stockContextNoCandidates')}</p>
           ) : null}
         </Card>
+
+        <div ref={latestSectionRef} className="scroll-mt-6" aria-busy={latestLoading}>
+          <Card title={t('decisionSignals.latestTitle')} subtitle={t('decisionSignals.latestDescription')} padding="md">
+            {!activeStockContext ? (
+              <EmptyState
+                className="border-none bg-transparent py-6 shadow-none"
+                title={t('decisionSignals.stockContextGuideTitle')}
+                description={t('decisionSignals.stockContextGuideDescription')}
+                icon={<Activity className="h-6 w-6" />}
+              />
+            ) : null}
+            {latestError ? <ApiErrorAlert className="mt-3" error={latestError} /> : null}
+            {latestSearched && !latestLoading && !latestError && latestItems.length === 0 ? (
+              <EmptyState
+                className="mt-4 border-none bg-transparent py-6 shadow-none"
+                title={t('decisionSignals.noLatestTitle')}
+                description={t('decisionSignals.noLatestDescription')}
+                icon={<Activity className="h-6 w-6" />}
+              />
+            ) : null}
+            {latestLoading ? <p className="mt-3 text-sm text-secondary-text">{t('common.loading')}...</p> : null}
+            {latestItems.length > 0 ? (
+              <div className="mt-4 grid gap-3 lg:grid-cols-2">
+                {latestItems.map((item) => (
+                  <DecisionSignalCard
+                    key={item.id}
+                    item={item}
+                    onSelect={(selectedItem) => setSelected({ source: 'latest', item: selectedItem })}
+                    selected={selected?.item.id === item.id}
+                  />
+                ))}
+              </div>
+            ) : null}
+          </Card>
+        </div>
 
         <Card padding="md">
           <form className="grid gap-3 md:grid-cols-3 xl:grid-cols-7" onSubmit={handleApplyFilters}>
@@ -1345,7 +1385,7 @@ const DecisionSignalsPage: React.FC = () => {
               <option value="">{t('decisionSignals.allStatuses')}</option>
               {STATUS_OPTIONS.map((status) => <option key={status} value={status}>{t(STATUS_LABEL_KEYS[status])}</option>)}
             </select>
-            <button type="submit" className="btn-primary inline-flex h-11 items-center justify-center gap-2">
+            <button type="submit" disabled={loading} className="btn-primary inline-flex h-11 items-center justify-center gap-2">
               <Search className="h-4 w-4" />
               {t('decisionSignals.filter')}
             </button>
@@ -1406,40 +1446,10 @@ const DecisionSignalsPage: React.FC = () => {
           )}
         </Card>
 
-        <Card title={t('decisionSignals.latestTitle')} subtitle={t('decisionSignals.latestDescription')} padding="md">
-          {!activeStockContext ? (
-            <EmptyState
-              className="border-none bg-transparent py-6 shadow-none"
-              title={t('decisionSignals.stockContextGuideTitle')}
-              description={t('decisionSignals.stockContextGuideDescription')}
-              icon={<Activity className="h-6 w-6" />}
-            />
-          ) : null}
-          {latestError ? <ApiErrorAlert className="mt-3" error={latestError} /> : null}
-          {latestSearched && !latestLoading && !latestError && latestItems.length === 0 ? (
-            <EmptyState
-              className="mt-4 border-none bg-transparent py-6 shadow-none"
-              title={t('decisionSignals.noLatestTitle')}
-              description={t('decisionSignals.noLatestDescription')}
-              icon={<Activity className="h-6 w-6" />}
-            />
-          ) : null}
-          {latestLoading ? <p className="mt-3 text-sm text-secondary-text">{t('common.loading')}...</p> : null}
-          {latestItems.length > 0 ? (
-            <div className="mt-4 grid gap-3 lg:grid-cols-2">
-              {latestItems.map((item) => (
-                <DecisionSignalCard
-                  key={item.id}
-                  item={item}
-                  onSelect={(selectedItem) => setSelected({ source: 'latest', item: selectedItem })}
-                  selected={selected?.item.id === item.id}
-                />
-              ))}
-            </div>
-          ) : null}
-        </Card>
-
         <Card title={t('decisionSignals.timelineTitle')} subtitle={t('decisionSignals.timelineDescription')} padding="md">
+          {activeStockLabel && (
+            <p className="mb-3 text-sm text-secondary-text">{t('decisionSignals.timelineStock', { stock: activeStockLabel })}</p>
+          )}
           <form className="grid gap-3 md:grid-cols-5" onSubmit={handleTimelineSearch}>
             <select
               className="input-surface input-focus-glow h-11 rounded-xl border bg-transparent px-3 text-sm"
@@ -1497,7 +1507,7 @@ const DecisionSignalsPage: React.FC = () => {
               className="btn-secondary inline-flex h-11 items-center justify-center gap-2"
               disabled={timelineLoading || !activeStockContext?.code}
             >
-              <Search className="h-4 w-4" />
+              {timelineLoading ? <RefreshCw className="h-4 w-4 animate-spin" /> : <Search className="h-4 w-4" />}
               {t('decisionSignals.timelineSearch')}
             </button>
           </form>
@@ -1519,9 +1529,24 @@ const DecisionSignalsPage: React.FC = () => {
                 onSelect={(selectedItem) => setSelected({ source: 'timeline', item: selectedItem })}
               />
             )}
+            {activeStockContext && timelineSearched && !timelineLoading && !timelineError
+              && timelineItems.length === 0 && timelineFilters.decisionProfile && (
+                <button
+                  type="button"
+                  className="btn-secondary mt-3"
+                  onClick={() => {
+                    const nextFilters: TimelineFilters = { ...timelineFilters, decisionProfile: '' };
+                    setTimelineFilters(nextFilters);
+                    void loadTimelineForContext(activeStockContext, nextFilters);
+                  }}
+                >
+                  {t('decisionSignals.timelineShowAllProfiles')}
+                </button>
+            )}
           </div>
         </Card>
 
+        <div ref={resultsSectionRef} className="scroll-mt-6" />
         {error ? (
           <ApiErrorAlert
             error={{ ...error, title: t('decisionSignals.errorTitle') }}
@@ -1531,8 +1556,7 @@ const DecisionSignalsPage: React.FC = () => {
         ) : null}
 
         <div className="flex items-center justify-between gap-3">
-          <p className="text-sm text-secondary-text">{t('decisionSignals.total', { total })}</p>
-          {loading ? <span className="text-xs text-secondary-text">{t('common.loading')}...</span> : null}
+          <p role="status" className="text-sm text-secondary-text">{loading ? t('common.loading') : t('decisionSignals.total', { total })}</p>
         </div>
 
         {!loading && items.length === 0 ? (

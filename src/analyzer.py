@@ -2972,6 +2972,13 @@ Output strictly in the following JSON format. This is a complete Decision Dashbo
                 .replace("{default_skill_policy_section}", default_skill_policy_section)
                 .replace("{skills_section}", skills_section)
             )
+        if detect_market(stock_code) == "us":
+            base_prompt = base_prompt.replace("XX元", "XX美元")
+            base_prompt += (
+                "\n\nUse USD for all stock prices and trade levels.\n"
+                if use_english_template else
+                "\n\n美股报价、均线和所有交易点位一律用美元，禁止用人民币或只写「元」。\n"
+            )
         if lang == "en":
             return base_prompt + """
 
@@ -4658,6 +4665,7 @@ Output strictly in the following JSON format. This is a complete Decision Dashbo
             news_context: 预先搜索的新闻内容
         """
         code = context.get('code', 'Unknown')
+        us_stock = detect_market(code) == 'us'
         report_language = normalize_report_language(report_language)
         # Structural template language: Korean reuses the English scaffolding and only
         # the final output-language directive differs (#2352).
@@ -4679,13 +4687,13 @@ Output strictly in the following JSON format. This is a complete Decision Dashbo
         hide_regular_session_ohlc = _should_hide_regular_session_ohlc(context)
         realtime_overlay_quote = hide_regular_session_ohlc and _today_has_realtime_overlay(today)
         if english:
-            price_unit = ""
+            price_unit = " USD" if us_stock else ""
             pct_chg_label = "Realtime Change" if realtime_overlay_quote else "Change"
             volume_label = "Realtime Volume" if realtime_overlay_quote else "Volume"
             amount_label = "Realtime Turnover" if realtime_overlay_quote else "Turnover"
             open_label, high_label, low_label = "Open", "High", "Low"
         else:
-            price_unit = " 元"
+            price_unit = " 美元" if us_stock else " 元"
             pct_chg_label = "实时涨跌幅" if realtime_overlay_quote else "涨跌幅"
             volume_label = "实时成交量" if realtime_overlay_quote else "成交量"
             amount_label = "实时成交额" if realtime_overlay_quote else "成交额"
@@ -4807,7 +4815,7 @@ Output strictly in the following JSON format. This is a complete Decision Dashbo
 ### Realtime Quote Details
 | Indicator | Value | Interpretation |
 |------|------|------|
-| Current Price | {rt.get('price', 'N/A')} | |
+| Current Price | {rt.get('price', 'N/A')}{price_unit} | |
 | **Volume Ratio** | **{rt.get('volume_ratio', 'N/A')}** | {rt.get('volume_ratio_desc', '')} |
 | **Turnover Rate** | **{rt.get('turnover_rate', 'N/A')}%** | |
 | PE (TTM/dynamic) | {rt.get('pe_ratio', 'N/A')} | |
@@ -4822,7 +4830,7 @@ Output strictly in the following JSON format. This is a complete Decision Dashbo
 ### 实时行情增强数据
 | 指标 | 数值 | 解读 |
 |------|------|------|
-| 当前价格 | {rt.get('price', 'N/A')} 元 | |
+| 当前价格 | {rt.get('price', 'N/A')}{price_unit} | |
 | **量比** | **{rt.get('volume_ratio', 'N/A')}** | {rt.get('volume_ratio_desc', '')} |
 | **换手率** | **{rt.get('turnover_rate', 'N/A')}%** | |
 | 市盈率(动态) | {rt.get('pe_ratio', 'N/A')} | |
@@ -4860,13 +4868,15 @@ Output strictly in the following JSON format. This is a complete Decision Dashbo
             ttm_yield = dividend_metrics.get("ttm_dividend_yield_pct", "N/A")
             ttm_cash = dividend_metrics.get("ttm_cash_dividend_per_share", "N/A")
             ttm_count = dividend_metrics.get("ttm_event_count", "N/A")
-            report_date = financial_report.get("report_date", "N/A")
+            report_date = financial_report.get("report_date") or "N/A"
+            published_at = financial_report.get("published_at") or "N/A"
             if english:
                 prompt += f"""
 ### Financials and Dividends (value-investing view)
 | Indicator | Value | Note |
 |------|------|------|
-| Latest Report Period | {report_date} | From structured financial report fields |
+| Latest Report Period | {report_date} | Period end, not release date |
+| Earnings Release Date | {published_at} | Missing unless confirmed by the data source |
 | Revenue | {financial_report.get('revenue', 'N/A')} | |
 | Net Profit Attributable to Parent | {financial_report.get('net_profit_parent', 'N/A')} | |
 | Operating Cash Flow | {financial_report.get('operating_cash_flow', 'N/A')} | |
@@ -4882,7 +4892,8 @@ Output strictly in the following JSON format. This is a complete Decision Dashbo
 ### 财报与分红（价值投资口径）
 | 指标 | 数值 | 说明 |
 |------|------|------|
-| 最近报告期 | {report_date} | 来自结构化财报字段 |
+| 最近报告期 | {report_date} | 财务期间截止日 |
+| 财报发布日期 | {published_at} | 来源没有确认时为 N/A |
 | 营业收入 | {financial_report.get('revenue', 'N/A')} | |
 | 归母净利润 | {financial_report.get('net_profit_parent', 'N/A')} | |
 | 经营现金流 | {financial_report.get('operating_cash_flow', 'N/A')} | |
@@ -5032,7 +5043,7 @@ Output strictly in the following JSON format. This is a complete Decision Dashbo
 | 指标 | 数值 | 健康标准 |
 |------|------|----------|
 | **获利比例** | **{profit_ratio:.1%}** | 70-90%时警惕 |
-| 平均成本 | {chip.get('avg_cost', 'N/A')} 元 | 现价应高于5-15% |
+| 平均成本 | {chip.get('avg_cost', 'N/A')}{price_unit} | 现价应高于5-15% |
 | 90%筹码集中度 | {chip.get('concentration_90', 0):.2%} | <15%为集中 |
 | 70%筹码集中度 | {chip.get('concentration_70', 0):.2%} | |
 | 筹码状态 | {chip.get('chip_status', unknown_text)} | |
@@ -5379,6 +5390,7 @@ If the stock name shown above is "Stock {code}" or incorrect, **state the correc
 - **Position-specific advice**: what to do without a position vs. what to do as a holder
 - **Concrete sniper levels**: buy price, stop-loss price, target price (to two decimals)
 - **Checklist**: mark each item with ✅/⚠️/❌
+- **Earnings release evidence**: Treat financial statement metrics as background unless dated evidence explicitly confirms the actual release happened within the news window. Never infer a release date or fiscal quarter from the period end, retrieval date, or a newer article that repeats old figures.
 - **News time compliance**: `latest_news`, `risk_alerts` and `positive_catalysts` must not contain information older than the last {news_window_days} days or with an unknown date
 - **Technical consistency**: never use mutually exclusive conclusions such as "bearish alignment" and "bullish alignment" as valid evidence at the same time; if fundamentals/events conflict with technicals, state explicitly "event-led, technicals not yet confirmed" or "fundamentals lean positive, but technicals are not yet confirmed"
 
@@ -5392,6 +5404,7 @@ Output the complete Decision Dashboard in JSON format."""
 - **持仓分类建议**：空仓者怎么做 vs 持仓者怎么做
 - **具体狙击点位**：买入价、止损价、目标价（精确到分）
 - **检查清单**：每项用 ✅/⚠️/❌ 标记
+- **财报时效**：财务指标默认作为背景。只有带日期的来源明确证实财报在新闻窗口内发布，才可列为近期催化。不得以报告期、抓取日期或旧财报被转述的日期推断发布日期，也不得从自然季度推断财年季度。
 - **消息面时间合规**：`latest_news`、`risk_alerts`、`positive_catalysts` 不得包含超出近{news_window_days}日或时间未知的信息
 - **技术面一致性**：严禁把“空头排列”和“多头排列”等互斥结论同时当作有效依据；若基本面/事件面与技术面冲突，必须明确写“事件先行、技术待确认”或“基本面偏多，但技术面尚未确认”
  

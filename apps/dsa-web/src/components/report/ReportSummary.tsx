@@ -6,6 +6,7 @@ import { ReportNews } from './ReportNews';
 import { ReportDetails } from './ReportDetails';
 import { ReportDiagnostics } from './ReportDiagnostics';
 import { AnalysisContextSummary } from './AnalysisContextSummary';
+import { QuantFactorPanel } from './QuantFactorPanel';
 import { MarketReviewReportView } from './MarketReviewReportView';
 import { getReportText, normalizeReportLanguage } from '../../utils/reportLanguage';
 
@@ -66,6 +67,15 @@ export const ReportSummary: React.FC<ReportSummaryProps> = ({
         details={details}
         isHistory={isHistory}
         watchlist={watchlist}
+      />
+
+      {/* 量化因子画像（Alpha158）与 AI 结论并排对照 */}
+      <QuantFactorPanel
+        stockCode={meta.stockCode}
+        language={reportLanguage}
+        action={summary.action}
+        actionLabel={summary.actionLabel || summary.operationAdvice}
+        sentimentScore={summary.sentimentScore}
       />
 
       {/* 策略点位区 */}

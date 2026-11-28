@@ -64,6 +64,10 @@ class ScreeningConfig:
     event_profile: dict[str, Any] = field(default_factory=dict)
     ranking_hints: str = ""
     max_output: int = 5
+    # Per-market tuning blocks (thresholds are not comparable across markets:
+    # CNY vs USD amounts, A-share turnover vs US turnover, no price-limit rule
+    # in the US). Keys are market ids inside market_scope.
+    market_overrides: dict[str, Any] = field(default_factory=dict)
 
 
 @dataclass
@@ -110,6 +114,7 @@ class StrategyInfo:
     factor_weights: dict[str, float] = field(default_factory=dict)
     profile_keys: dict[str, list[str]] = field(default_factory=dict)
     style: dict[str, object] = field(default_factory=dict)
+    max_output: int | None = None
 
 
 @dataclass
@@ -223,6 +228,7 @@ class ScreenResult:
     ranking_mode: str = "factor"
     degradation: list[str] = field(default_factory=list)
     snapshot_source: str = ""
+    snapshot_trading_date: str = ""
     source_errors: list[str] = field(default_factory=list)
     deep_analysis_requested: bool = False
     post_analyzers: list[str] = field(default_factory=list)
@@ -235,6 +241,16 @@ class ScreenResult:
     result_variant_pool_size: int = 0
     result_variant_rotated_slots: int = 0
     saved_path: str = ""
+    # Structured hard-filter funnel: one entry per sequential step with
+    # before/after counts, removed rows and a next-step suggestion. The
+    # frontend renders this as the bucket chart so a 0-result run can name
+    # the exact filter that killed every candidate.
+    funnel: list[dict[str, object]] = field(default_factory=list)
+    # The strategy yaml's declared output cap. The pipeline honors the
+    # request-level max_output override; when the page passes no override the
+    # strategy value is used. The page always displays this cap alongside the
+    # returned count so the number is honest.
+    strategy_max_output: int | None = None
     # Offset-aware local time: a naive wall time loses the DST fold,
     # so two runs in the repeated hour (e.g. 2026-11-01 01:30 in
     # America/New_York) produced identical strings and the factor

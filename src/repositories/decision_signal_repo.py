@@ -8,6 +8,7 @@ from datetime import datetime
 from typing import Any, Dict, List, Optional, Tuple
 
 from sqlalchemy import and_, desc, func, or_, select
+from sqlalchemy.orm import aliased
 
 from src.schemas.decision_profile import (
     DECISION_PROFILE_FILTER_ALL,
@@ -199,6 +200,8 @@ class DecisionSignalRepository:
             expires_from=expires_from,
             expires_to=expires_to,
         )
+        if status == "active" and source_report_id is None and trace_id is None:
+            conditions.append(self._latest_active_per_scope())
         where_clause = and_(*conditions) if conditions else True
         safe_page = max(1, int(page))
         safe_page_size = max(1, min(int(page_size), 100))
@@ -219,6 +222,23 @@ class DecisionSignalRepository:
             ).scalars().all()
             return list(rows), int(total)
 
+    @staticmethod
+    def _latest_active_per_scope():
+        signal = DecisionSignalRecord
+        newer = aliased(signal)
+        return ~select(newer.id).where(
+            newer.status == "active",
+            newer.market == signal.market,
+            newer.stock_code == signal.stock_code,
+            newer.decision_profile.is_not_distinct_from(signal.decision_profile),
+            newer.market_phase.is_not_distinct_from(signal.market_phase),
+            newer.horizon.is_not_distinct_from(signal.horizon),
+            or_(
+                newer.created_at > signal.created_at,
+                and_(newer.created_at == signal.created_at, newer.id > signal.id),
+            ),
+        ).correlate(signal).exists()
+
     def get_latest_active(
         self,
         *,
@@ -231,6 +251,7 @@ class DecisionSignalRepository:
         conditions = [
             DecisionSignalRecord.status == "active",
             DecisionSignalRecord.stock_code.in_(stock_codes),
+            self._latest_active_per_scope(),
         ]
         if market:
             conditions.append(DecisionSignalRecord.market == market)

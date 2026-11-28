@@ -464,7 +464,7 @@ describe('ReportSummary analysis context placement', () => {
     render(<ReportSummary data={result} />);
 
     await waitFor(() => {
-      expect(screen.getByText('暂无相关资讯')).toBeInTheDocument();
+      expect(screen.getByText('本次报告未关联新闻')).toBeInTheDocument();
     });
 
     expect(screen.getByText('市场阶段: CN · 盘中')).toBeInTheDocument();

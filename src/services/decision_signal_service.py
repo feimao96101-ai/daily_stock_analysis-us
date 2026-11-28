@@ -12,7 +12,12 @@ from typing import Any, Dict, List, Literal, Optional, Tuple, get_args
 
 from data_provider.base import canonical_stock_code, normalize_stock_code
 from src.services.stock_list_parser import ParseStatus, parse_analysis_target
-from src.core.trading_calendar import MarketPhase
+from src.core.trading_calendar import (
+    MarketPhase,
+    get_market_now,
+    get_next_trading_date,
+    get_trading_session_close,
+)
 from src.repositories.decision_signal_repo import (
     DecisionSignalCreateResult,
     DecisionSignalRepository,
@@ -919,6 +924,15 @@ class DecisionSignalService:
         days = cls._horizon_days(horizon)
         if days is None:
             return None
+        if market == "us":
+            session_date = get_market_now(market, base.replace(tzinfo=timezone.utc)).date()
+            for _ in range(days):
+                session_date = get_next_trading_date(market, session_date)
+                if session_date is None:
+                    return base + timedelta(days=days)
+            close = get_trading_session_close(market, session_date)
+            if close is not None:
+                return to_utc_naive_datetime(close)
         return base + timedelta(days=days)
 
     @staticmethod

@@ -16,6 +16,7 @@ import type { DecisionSignalItem, DecisionSignalStatus } from '../../types/decis
 import { buildDecisionActionLabelMap, getDecisionActionLabel } from '../../utils/decisionAction';
 import { getDecisionSignalProfileLabel } from '../../utils/decisionSignalProfile';
 import {
+  formatDecisionSignalConfidence,
   getDecisionSignalHorizonLabel,
 } from '../../utils/decisionSignalLabels';
 import { parseDecisionSignalDate } from '../../utils/decisionSignalTime';
@@ -75,11 +76,6 @@ function finiteNumber(value: number | null | undefined): number | null {
   return value;
 }
 
-function formatConfidence(value: number | null | undefined): string {
-  const number = finiteNumber(value);
-  if (number === null) return '-';
-  return `${formatNumber(Math.abs(number) <= 1 ? number * 100 : number)}%`;
-}
 
 type TimelineShapeProps = {
   cx?: number;
@@ -174,7 +170,7 @@ export const TimelineTooltip: React.FC<TimelineTooltipProps> = ({ active, payloa
         <span>{t('decisionSignals.createdAt')}: {formatDateTime(item.createdAt, language)}</span>
         <span>{t('decisionSignals.action')}: {actionLabel}</span>
         <span>{t('decisionSignals.score')}: {formatNumber(item.score)}</span>
-        <span>{t('decisionSignals.confidence')}: {formatConfidence(item.confidence)}</span>
+        <span>{t('decisionSignals.confidence')}: {formatDecisionSignalConfidence(item.confidence, t)}</span>
         <span>{t('decisionSignals.horizon')}: {getDecisionSignalHorizonLabel(item.horizon, t)}</span>
         <span>{t('decisionSignals.status')}: {t(STATUS_LABEL_KEYS[item.status])}</span>
         <span>{t('decisionSignals.sourceReport')}: {item.sourceReportId ? `#${item.sourceReportId}` : '-'}</span>

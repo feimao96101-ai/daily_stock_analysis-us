@@ -21,6 +21,7 @@ import { cn } from '../../utils/cn';
 import { parseDecisionSignalDate } from '../../utils/decisionSignalTime';
 import { getDecisionSignalProfileLabel } from '../../utils/decisionSignalProfile';
 import {
+  formatDecisionSignalConfidence,
   getDecisionSignalHorizonLabel,
   getDecisionSignalMarketLabel,
   getDecisionSignalMarketPhaseLabel,
@@ -84,11 +85,6 @@ function formatPercent(value: number | null | undefined): string {
   return number === '-' ? number : `${number}%`;
 }
 
-function formatConfidence(value: number | null | undefined): string {
-  if (value === null || value === undefined || Number.isNaN(value)) return '-';
-  const normalized = Math.abs(value) <= 1 ? value * 100 : value;
-  return `${formatNumber(normalized)}%`;
-}
 
 function formatEntryRange(item: DecisionSignalItem): string {
   const hasLow = item.entryLow !== null && item.entryLow !== undefined;
@@ -245,7 +241,7 @@ export const DecisionSignalCard: React.FC<DecisionSignalCardProps> = ({ item, on
 
       <div className="mt-4 grid grid-cols-3 gap-2">
         <SignalMetric label={t('decisionSignals.score')} value={formatNumber(item.score)} />
-        <SignalMetric label={t('decisionSignals.confidence')} value={formatConfidence(item.confidence)} />
+        <SignalMetric label={t('decisionSignals.confidence')} value={formatDecisionSignalConfidence(item.confidence, t)} />
         <SignalMetric label={t('decisionSignals.horizon')} value={getDecisionSignalHorizonLabel(item.horizon, t)} />
       </div>
 
@@ -365,7 +361,7 @@ export const DecisionSignalDetails: React.FC<DecisionSignalDetailsProps> = ({
 
       <div className="grid gap-3 sm:grid-cols-2">
         <DetailRow label={t('decisionSignals.score')} value={formatNumber(item.score)} />
-        <DetailRow label={t('decisionSignals.confidence')} value={formatConfidence(item.confidence)} />
+        <DetailRow label={t('decisionSignals.confidence')} value={formatDecisionSignalConfidence(item.confidence, t)} />
         <DetailRow label={t('decisionSignals.horizon')} value={getDecisionSignalHorizonLabel(item.horizon, t)} />
         <DetailRow label={t('decisionSignals.profile')} value={profileLabel} />
         <DetailRow label={t('decisionSignals.planQuality')} value={getDecisionSignalPlanQualityLabel(item.planQuality, t)} />

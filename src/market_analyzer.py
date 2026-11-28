@@ -904,7 +904,8 @@ Focus on index trend, liquidity, and sector rotation to shape the next-session t
                     stock_code="market",
                     stock_name=market_name,
                     max_results=3,
-                    focus_keywords=query.split()
+                    focus_keywords=query.split(),
+                    **({"market": "us"} if self.region == "us" else {}),
                 )
                 if response and response.results:
                     all_news.extend(response.results)
@@ -2754,6 +2755,12 @@ Market conditions can change quickly. The data above is for reference only and d
             if merged_search_index < len(search_news):
                 merged_news.append(search_news[merged_search_index])
                 merged_search_index += 1
+        if self.region == "us":
+            merged_news.sort(
+                key=lambda item: SearchService.english_news_rank(
+                    self._get_news_field(item, "title"), self._get_news_field(item, "snippet")
+                )
+            )
         return merged_news
 
     def run_daily_review(self) -> str:

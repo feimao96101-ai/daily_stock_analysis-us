@@ -71,6 +71,7 @@ def _search_topic_news_process_worker(
     topic: str,
     max_results: int,
     focus_keywords: Optional[List[str]],
+    market: str = "cn",
 ) -> None:
     """Run the provider portion of a topic-news search in an isolated process."""
     try:
@@ -79,6 +80,7 @@ def _search_topic_news_process_worker(
             topic,
             max_results=max_results,
             focus_keywords=focus_keywords,
+            market=market,
         )
         conn.send((True, response))
     except BaseException as exc:
@@ -101,6 +103,7 @@ def _call_topic_news_in_subprocess(
     focus_keywords: Optional[List[str]],
     timeout_seconds: float,
     deadline: Optional[float] = None,
+    market: str = "cn",
 ) -> "SearchResponse":
     """Execute a topic-news provider chain with a hard, process-level deadline."""
     wait_seconds = max(0.01, float(timeout_seconds))
@@ -124,6 +127,7 @@ def _call_topic_news_in_subprocess(
                     topic,
                     max_results,
                     focus_keywords,
+                    market,
                 ),
                 name="search-topic-news",
                 daemon=True,
@@ -4022,18 +4026,35 @@ class SearchService:
             return normalized_response
         return self._deduplicate_news_response(normalized_response, max_results=max_results)
 
-    @staticmethod
+    @classmethod
+    def english_news_rank(cls, title: str, snippet: str = "") -> int:
+        """Put likely English news before other or undetermined languages."""
+        text = f"{title} {snippet}".casefold()
+        words = set(re.findall(r"[^\W\d_]+", text))
+        english_markers = {
+            "the", "and", "with", "for", "from", "after", "before", "says",
+            "shares", "stocks", "stock", "market", "news", "earnings",
+            "report", "prices", "rise", "fall", "update", "outlook", "growth",
+        }
+        return int(not (words & english_markers) or cls._contains_chinese_text(text))
+
+    @classmethod
     def _limit_search_response(
+        cls,
         response: SearchResponse,
         *,
         max_results: int,
+        prefer_english: bool = False,
     ) -> SearchResponse:
         """Trim response results without changing the rest of the metadata."""
         if not response.success or not response.results:
             return response
 
-        limited_results = response.results[:max_results]
-        if len(limited_results) == len(response.results):
+        results = response.results
+        if prefer_english:
+            results = sorted(results, key=lambda item: cls.english_news_rank(item.title, item.snippet))
+        limited_results = results[:max_results]
+        if limited_results == response.results:
             return response
 
         return SearchResponse(
@@ -4078,6 +4099,8 @@ class SearchService:
         topic: str,
         max_results: int = 5,
         focus_keywords: Optional[List[str]] = None,
+        *,
+        market: str = "cn",
     ) -> SearchResponse:
         """Search recent topic/sector news without applying single-stock identity filters."""
         topic_text = (topic or "").strip()
@@ -4093,9 +4116,10 @@ class SearchService:
         search_days = self._effective_news_window_days()
         provider_max_results = self._provider_request_size(max_results)
         query_terms = [str(item).strip() for item in (focus_keywords or []) if str(item).strip()]
-        query = " ".join(query_terms) if query_terms else f'"{topic_text}" A股 最新消息 催化'
-        prefer_chinese = self._contains_chinese_text(query)
-        cache_key = self._cache_key(f"topic_news:{topic_text}:{query}", max_results, search_days)
+        default_terms = "US market latest news catalysts" if market == "us" else "A股 最新消息 催化"
+        query = " ".join(query_terms) if query_terms else f'"{topic_text}" {default_terms}'
+        prefer_chinese = market != "us" and self._contains_chinese_text(query)
+        cache_key = self._cache_key(f"topic_news:{market}:{topic_text}:{query}", max_results, search_days)
         cached, cache_owner, cache_event, _waited = self._get_cached_or_wait_for_reservation(cache_key)
         if cached is not None:
             return cached
@@ -4154,7 +4178,9 @@ class SearchService:
                         prioritized,
                         max_results=provider_max_results,
                     )
-                    limited = self._limit_search_response(prioritized, max_results=max_results)
+                    limited = self._limit_search_response(
+                        prioritized, max_results=max_results, prefer_english=market == "us"
+                    )
                     if limited.results:
                         self._record_news_search_run(
                             provider=provider.name,
@@ -4194,6 +4220,7 @@ class SearchService:
         focus_keywords: Optional[List[str]] = None,
         *,
         timeout_seconds: float = 12.0,
+        market: str = "cn",
     ) -> SearchResponse:
         """Search topic news within one cache-wait and provider deadline."""
         topic_text = (topic or "").strip()
@@ -4212,8 +4239,9 @@ class SearchService:
         deadline = time.monotonic() + wait_seconds
         search_days = self._effective_news_window_days()
         query_terms = [str(item).strip() for item in (focus_keywords or []) if str(item).strip()]
-        query = " ".join(query_terms) if query_terms else f'"{topic_text}" A股 最新消息 催化'
-        cache_key = self._cache_key(f"topic_news:{topic_text}:{query}", max_results, search_days)
+        default_terms = "US market latest news catalysts" if market == "us" else "A股 最新消息 催化"
+        query = " ".join(query_terms) if query_terms else f'"{topic_text}" {default_terms}'
+        cache_key = self._cache_key(f"topic_news:{market}:{topic_text}:{query}", max_results, search_days)
         cached, cache_owner, cache_event, _waited = self._get_cached_or_wait_for_reservation(
             cache_key,
             deadline=deadline,
@@ -4232,6 +4260,7 @@ class SearchService:
                 focus_keywords=focus_keywords,
                 timeout_seconds=remaining,
                 deadline=deadline,
+                market=market,
             )
             if response.success and response.results:
                 self._put_cache(cache_key, response)
@@ -4245,7 +4274,9 @@ class SearchService:
         stock_code: str,
         stock_name: str,
         max_results: int = 5,
-        focus_keywords: Optional[List[str]] = None
+        focus_keywords: Optional[List[str]] = None,
+        *,
+        market: Optional[str] = None,
     ) -> SearchResponse:
         """
         搜索股票相关新闻
@@ -4263,7 +4294,10 @@ class SearchService:
         # 并统一受 NEWS_MAX_AGE_DAYS 上限约束。
         search_days = self._effective_news_window_days()
         provider_max_results = self._provider_request_size(max_results)
-        prefer_chinese = self._should_prefer_chinese_news(
+        prefer_english = market == "us" or (
+            market is None and self._is_us_stock(stock_code) and stock_code != "market"
+        )
+        prefer_chinese = not prefer_english and self._should_prefer_chinese_news(
             stock_code,
             stock_name,
             focus_keywords=focus_keywords,
@@ -4327,7 +4361,7 @@ class SearchService:
         cache_key = self._cache_key(
             (
                 f"{query}|target={stock_code}:{stock_name}|"
-                f"news_pref={'zh' if prefer_chinese else 'default'}"
+                f"news_pref={'en' if prefer_english else 'zh' if prefer_chinese else 'default'}"
             ),
             max_results,
             search_days,
@@ -4424,6 +4458,7 @@ class SearchService:
                     limited_response = self._limit_search_response(
                         admitted_response,
                         max_results=max_results,
+                        prefer_english=prefer_english,
                     )
                     admitted_count = len(limited_response.results or [])
                     self._record_news_search_run(
@@ -4843,7 +4878,8 @@ class SearchService:
                 filtered_response,
                 stock_code=stock_code,
                 stock_name=stock_name,
-                prefer_chinese=self._should_prefer_chinese_news(stock_code, stock_name),
+                prefer_chinese=not self._is_us_stock(stock_code)
+                and self._should_prefer_chinese_news(stock_code, stock_name),
                 max_results=len(filtered_response.results),
                 log_scope=f"{stock_code}:{provider.name}:{dim['name']}:rank",
             )
@@ -4858,6 +4894,7 @@ class SearchService:
             filtered_response = self._limit_search_response(
                 filtered_response,
                 max_results=target_per_dimension,
+                prefer_english=self._is_us_stock(stock_code),
             )
             results[dim['name']] = filtered_response
             search_count += 1

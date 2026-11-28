@@ -1,0 +1,49 @@
+# [美股定制] 美股趋势跟踪。注意：这里的 signal_score 是选股模块 daily.py 的简化技术分，
+# 不是 DSA 报告里 StockTrendAnalyzer 的综合分，因此只是 Strata S1 规则的近似版，未经独立回测。
+name: us_trend_following
+display_name: 美股趋势跟踪
+description: 均线多头、站上 MA20、60 日温和上涨且当日不追高的中期趋势候选
+version: "1.0"
+category: trend
+tags: [trend, momentum, daily_k, us]
+analysis_skills: [bull_trend]
+style:
+  risk_profile: balanced
+  holding_period: swing
+  execution_style: trend_following
+  market_regime: [risk_on, trend]
+  capital_profile: high_liquidity
+  ui_badge: 趋势
+
+screening:
+  enabled: true
+  market_scope: [us]
+  hard_filters:
+    exclude_st: false
+    price_min: 10
+    amount_min: 100000000
+    change_pct_min: -3.0
+    change_pct_max: 6.0
+    require_ma_bullish: true
+    require_price_above_ma20: true
+    signal_score_min: 70
+    change_60d_min: 0
+    change_60d_max: 60
+    volatility_20d_pct_max: 60.0
+  tech_weight: 0.5
+  factor_weights:
+    momentum: 0.40
+    stability: 0.25
+    liquidity: 0.20
+    activity: 0.10
+    reversal: 0.05
+  scoring_profile:
+    momentum_chase_start_pct: 5.0
+    momentum_chase_penalty_slope: 14.0
+    activity_ideal_volume_ratio: 1.3
+    stability_hot_change_pct: 5.5
+  risk_profile:
+    chase_change_pct: 6.0
+    abnormal_volume_ratio: 5.0
+    weak_signal_score: 65.0
+  max_output: 5

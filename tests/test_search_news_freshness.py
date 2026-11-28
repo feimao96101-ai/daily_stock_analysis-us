@@ -103,6 +103,19 @@ class SearchNewsFreshnessTestCase(unittest.TestCase):
         self.assertIn('"影视传媒"', mock_search.call_args.args[0])
         self.assertEqual(mock_search.call_args.kwargs["days"], 3)
 
+    def test_us_topic_news_prefers_english_before_truncation(self) -> None:
+        today = datetime.now().date().isoformat()
+        service, mock_search = self._create_service_with_mock_provider(response=_response([
+            _result("芯片需求增长", today, url="https://example.com/cn-chip"),
+            _result("Chip stocks rise after earnings", today, url="https://example.com/us-chip"),
+            _result("Les puces progressent", today, url="https://example.com/fr-chip"),
+        ]))
+
+        response = service.search_topic_news("Semiconductors", max_results=1, market="us")
+
+        self.assertIn("US market", mock_search.call_args.args[0])
+        self.assertEqual([item.title for item in response.results], ["Chip stocks rise after earnings"])
+
     def test_topic_news_checks_quality_before_merging_same_day_titles(self) -> None:
         today = datetime.now().date().isoformat()
         service, _ = self._create_service_with_mock_provider(response=_response([
@@ -913,8 +926,8 @@ class SearchNewsFreshnessTestCase(unittest.TestCase):
         self.assertEqual(
             [item.title for item in resp.results],
             [
-                "拼多多 PDD Temu 应用下载量下降",
                 "PDD app installs fell after campaign pullback",
+                "拼多多 PDD Temu 应用下载量下降",
             ],
         )
         self.assertTrue(all(item.relevance_category == "direct_company_news" for item in resp.results))

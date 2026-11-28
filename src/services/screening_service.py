@@ -876,6 +876,7 @@ class ScreeningStrategyResponse(BaseModel):
     market_scope: List[str] = Field(default_factory=list)
     market: str = ""
     analysis_skills: List[str] = Field(default_factory=list)
+    max_output: Optional[int] = None
 
 
 class ScreeningService:
@@ -965,6 +966,97 @@ class ScreeningService:
             )
         return self.db_manager
 
+    def _us_gics_hotspots(self, *, top: int, refresh: bool, include_details: bool) -> Dict[str, Any]:
+        """Build the 11-sector US GICS hotspot view from the S&P 500 daily cache.
+
+        Read-only data source: backtest_lab/data/{TICKER}.csv (S&P 500 daily closes)
+        + data/screening/sp500_sectors.json (ticker -> GICS sector). No network, no
+        eastmoney. History append only on refresh so trends appear >=2 refreshes.
+        """
+        from src.services.screening.us_industry_hotspot import build_us_industry_hotspots
+
+        top_count = max(1, min(int(top or 11), 50))
+        try:
+            raw = build_us_industry_hotspots(
+                top=top_count,
+                history_path=_screening_hotspot_history_path(),
+            )
+        except Exception as exc:
+            logger.warning("US GICS hotspot build failed: %s", exc)
+            return _empty_screening_hotspot_payload(
+                provider="us_gics",
+                source_errors=[str(exc)],
+                message="S&P 500 daily cache unavailable; GICS industry hotspots cannot be built.",
+            )
+
+        if refresh:
+            try:
+                screening_hotspot.append_hotspot_history(
+                    _screening_hotspot_history_path(),
+                    raw,
+                    generated_at=datetime.now(timezone.utc).isoformat(),
+                )
+            except Exception as exc:  # noqa: BLE001 - history is best-effort
+                logger.warning("US GICS hotspot history append failed: %s", exc)
+
+        items = _remove_non_finite_json_values(_to_plain(raw))
+        if not isinstance(items, list):
+            items = []
+        source_errors = _list_text_values(list(getattr(raw, "source_errors", []) or []))
+        selected = items[:top_count]
+        payload = {
+            "enabled": True,
+            "provider": "us_gics",
+            "provider_used": "us_gics",
+            "fallback_used": False,
+            "cache_used": False,
+            "cached_at": None,
+            "source_errors": source_errors,
+            "stale": False,
+            "stale_age_hours": None,
+            "hotspots": selected,
+            "hotspot_count": len(selected),
+        }
+        if selected and include_details:
+            payload = self._prefetch_hotspot_details(payload, provider="us_gics", refresh=False)
+        return payload
+
+    def _us_gics_hotspot_detail(self, *, topic_text: str, refresh: bool, include_search: bool) -> Dict[str, Any]:
+        """Build one GICS industry detail view from the S&P 500 daily cache."""
+        from src.services.screening.us_industry_hotspot import build_us_industry_hotspot_detail
+
+        try:
+            detail = build_us_industry_hotspot_detail(
+                topic_text,
+                top_stocks=30,
+                history_path=_screening_hotspot_history_path(),
+            )
+        except ValueError as exc:
+            raise HTTPException(
+                status_code=424,
+                detail={"error": "screening_hotspot_detail_failed", "message": str(exc)},
+            ) from exc
+        except Exception as exc:
+            raise HTTPException(
+                status_code=424,
+                detail={"error": "screening_hotspot_detail_failed", "message": f"US GICS hotspot detail failed: {exc}"},
+            ) from exc
+
+        normalized = _normalize_screening_hotspot_detail(
+            detail,
+            provider="us_gics",
+            requested_topic=topic_text,
+        )
+        normalized = _ensure_hotspot_detail_compat_fields(normalized)
+        normalized["enabled"] = True
+        normalized["provider"] = "us_gics"
+        base_detail = _remove_non_finite_json_values(
+            _strip_hotspot_search_augmentation(normalized)
+        )
+        if include_search:
+            return _with_hotspot_search_augmentation(base_detail, topic=topic_text)
+        return base_detail
+
     def hotspots(
         self,
         *,
@@ -976,6 +1068,8 @@ class ScreeningService:
         _ensure_screening_enabled(self.config)
         _ensure_screening_available_for_use()
         provider_name, provider_arg = _resolve_hotspot_provider(provider)
+        if provider_name == "us_gics":
+            return self._us_gics_hotspots(top=top, refresh=refresh, include_details=include_details)
         top_count = max(1, min(int(top or 12), 50))
         cache_top_count = max(top_count, DSA_SCREENING_MIN_HOTSPOT_CACHE_COUNT)
         if not refresh:
@@ -998,6 +1092,14 @@ class ScreeningService:
                 history_path=_screening_hotspot_history_path(),
                 fallback_cache_path=_screening_hotspot_cache_path(),
             )
+            try:
+                screening_hotspot.append_hotspot_history(
+                    _screening_hotspot_history_path(),
+                    raw,
+                    generated_at=datetime.now(timezone.utc).isoformat(),
+                )
+            except Exception as exc:  # noqa: BLE001 - history is best-effort
+                logger.warning("Screening hotspot history append failed: %s", exc)
         except HTTPException:
             raise
         except Exception as exc:
@@ -1126,6 +1228,8 @@ class ScreeningService:
                 detail={"error": "screening_hotspot_topic_required", "message": "热点题材名称不能为空。"},
             )
         provider_name, provider_arg = _resolve_hotspot_provider(provider)
+        if provider_name == "us_gics":
+            return self._us_gics_hotspot_detail(topic_text=topic_text, refresh=refresh, include_search=include_search)
         if not isinstance(provider_arg, DsaEastMoneyHotspotProvider):
             provider_arg = DsaEastMoneyHotspotProvider()
         cached = None if refresh else _load_screening_hotspot_detail_cache(provider=provider_name, topic=topic_text)
@@ -1291,6 +1395,7 @@ class ScreeningService:
             "effective_factor_weights": _valid_nonnegative_factor_weights(raw_data.get("effective_factor_weights")),
             "market": raw_data.get("market") or market,
             "snapshot_count": raw_data.get("snapshot_count"),
+            "snapshot_trading_date": raw_data.get("snapshot_trading_date") or None,
             "snapshot_source": raw_data.get("snapshot_source") or "",
             "after_filter_count": raw_data.get("after_filter_count"),
             "llm_ranked": raw_data.get("llm_ranked"),
@@ -1319,6 +1424,8 @@ class ScreeningService:
             "result_variant_applied": bool(raw_data.get("result_variant_applied")),
             "result_variant_pool_size": raw_data.get("result_variant_pool_size") or 0,
             "result_variant_rotated_slots": raw_data.get("result_variant_rotated_slots") or 0,
+            "funnel": _list_dict_values(raw_data.get("funnel")),
+            "strategy_max_output": raw_data.get("strategy_max_output"),
         }
         if self.db_manager is not None:
             self.db_manager.save_screening_run(response)
@@ -1655,6 +1762,11 @@ def _normalize_strategy(raw: Any) -> Dict[str, Any]:
     )
     name = str(item.get("display_name") or item.get("name") or item.get("title") or strategy_id)
     category = str(item.get("category") or item.get("tag") or "")
+    max_output = item.get("max_output") or item.get("maxOutput")
+    try:
+        max_output = int(max_output) if max_output not in (None, "", 0) else None
+    except (TypeError, ValueError):
+        max_output = None
     return _strategy_model(
         id=strategy_id,
         name=name,
@@ -1668,6 +1780,7 @@ def _normalize_strategy(raw: Any) -> Dict[str, Any]:
         analysis_skills=_list_text_values(
             item.get("analysis_skills") or item.get("analysisSkills")
         ),
+        max_output=max_output,
     )
 
 
@@ -1764,7 +1877,7 @@ def _call_screening_screen(
         pipeline_context = _build_screening_context(
             config,
             max_results=max_results,
-            include_news=pipeline_config.has_llm_config(),
+            include_news=market != "us" and pipeline_config.has_llm_config(),
             candidate_context_cache=candidate_context_cache,
         )
 
@@ -1774,7 +1887,7 @@ def _call_screening_screen(
             strategy,
             market=market,
             max_output=max_results,
-            use_llm=True,
+            use_llm=market != "us",
             selection_seed=selection_seed,
             context=pipeline_context,
             config=pipeline_config,
@@ -2015,7 +2128,7 @@ def _resolve_hotspot_provider(provider: str) -> Tuple[str, Any]:
         return configured, DsaEastMoneyHotspotProvider()
     if configured:
         return configured, configured
-    return "akshare", DsaEastMoneyHotspotProvider()
+    return "us_gics", "us_gics"
 
 
 class DsaEastMoneyHotspotProvider:
@@ -2305,7 +2418,9 @@ class DsaEastMoneyHotspotProvider:
             if cached is not None:
                 return cached
             frames = self._fetch_constituent_sources(symbol, source="concept")
-            frames.append(self._fallback_constituents(symbol))
+            live_frames = [f for f in frames if f is not None and not bool(getattr(f, "empty", False))]
+            if not live_frames:
+                frames.append(self._fallback_constituents(symbol))
             frames.append(self._related_hotspot_constituents(symbol))
             frame = self._merge_constituent_frames(frames)
             self._set_constituent_cache("concept", symbol, frame)
@@ -2317,7 +2432,9 @@ class DsaEastMoneyHotspotProvider:
             if cached is not None:
                 return cached
             frames = self._fetch_constituent_sources(symbol, source="industry")
-            frames.append(self._fallback_constituents(symbol))
+            live_frames = [f for f in frames if f is not None and not bool(getattr(f, "empty", False))]
+            if not live_frames:
+                frames.append(self._fallback_constituents(symbol))
             frame = self._merge_constituent_frames(frames)
             self._set_constituent_cache("industry", symbol, frame)
             return frame

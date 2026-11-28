@@ -311,7 +311,7 @@ describe('ChatPage', () => {
       </StrictMode>,
     );
 
-    expect(await screen.findByPlaceholderText(/分析 600519/)).toBeEnabled();
+    expect(await screen.findByPlaceholderText(/现在适合买入吗/)).toBeEnabled();
     expect(screen.queryByText('正在确认问股运行环境')).not.toBeInTheDocument();
   });
 
@@ -332,9 +332,9 @@ describe('ChatPage', () => {
     );
 
     expect(await screen.findByText('正在确认问股运行环境')).toBeInTheDocument();
-    const input = screen.getByPlaceholderText(/分析 600519/);
+    const input = screen.getByPlaceholderText(/现在适合买入吗/);
     expect(input).toBeDisabled();
-    expect(screen.getByRole('button', { name: '分析比亚迪趋势' })).toBeDisabled();
+    expect(screen.getByRole('button', { name: '分析苹果 AAPL 趋势' })).toBeDisabled();
     expect(screen.getByText(/不会调用模型或读取股票数据/)).toBeInTheDocument();
     status.resolve({
       backend: 'litellm',
@@ -345,7 +345,7 @@ describe('ChatPage', () => {
     });
 
     await waitFor(() => expect(input).toBeEnabled());
-    expect(screen.getByRole('button', { name: '分析比亚迪趋势' })).toBeEnabled();
+    expect(screen.getByRole('button', { name: '分析苹果 AAPL 趋势' })).toBeEnabled();
     expect(mockGetStatus).toHaveBeenCalledTimes(1);
   });
 
@@ -366,7 +366,7 @@ describe('ChatPage', () => {
     );
     render(<RouterProvider router={router} />);
 
-    const input = await screen.findByPlaceholderText(/分析 600519/);
+    const input = await screen.findByPlaceholderText(/现在适合买入吗/);
     expect(input).toBeDisabled();
     fireEvent.click(screen.getByRole('button', { name: '前往 Agent 设置' }));
     expect(await screen.findByText('Agent settings destination')).toBeInTheDocument();
@@ -386,11 +386,11 @@ describe('ChatPage', () => {
     );
 
     expect(await screen.findByText('暂时无法读取问股运行状态')).toBeInTheDocument();
-    expect(screen.getByPlaceholderText(/分析 600519/)).toBeDisabled();
+    expect(screen.getByPlaceholderText(/现在适合买入吗/)).toBeDisabled();
     expect(mockGetStatus).toHaveBeenCalledTimes(1);
 
     fireEvent.click(screen.getByRole('button', { name: '重新检查' }));
-    await waitFor(() => expect(screen.getByPlaceholderText(/分析 600519/)).toBeEnabled());
+    await waitFor(() => expect(screen.getByPlaceholderText(/现在适合买入吗/)).toBeEnabled());
     expect(mockGetStatus).toHaveBeenCalledTimes(2);
   });
 
@@ -413,7 +413,7 @@ describe('ChatPage', () => {
       </MemoryRouter>,
     );
 
-    const input = await screen.findByPlaceholderText(/分析 600519/);
+    const input = await screen.findByPlaceholderText(/现在适合买入吗/);
     fireEvent.change(input, { target: { value: '分析 AAPL' } });
     fireEvent.click(screen.getByRole('button', { name: '发送' }));
     await waitFor(() => expect(mockStartStream).toHaveBeenCalledTimes(1));
@@ -443,7 +443,7 @@ describe('ChatPage', () => {
       mockStockIndexState.index = [];
       mockStockIndexState.loading = true;
       render(<MemoryRouter initialEntries={['/chat']}><ChatPage /></MemoryRouter>);
-      const input = await screen.findByPlaceholderText(/分析 600519/);
+      const input = await screen.findByPlaceholderText(/现在适合买入吗/);
       for (const message of ['分析上证指数', '分析 005930.KS', '换成 000001', '比较 sh000001 和 000001']) {
         fireEvent.change(input, { target: { value: message } });
         fireEvent.click(screen.getByRole('button', { name: '发送' }));
@@ -469,7 +469,7 @@ describe('ChatPage', () => {
     expect(await screen.findByLabelText('当前讨论对象')).toHaveTextContent(name);
     if (type === 'index') expect(screen.queryByText('加入自选')).not.toBeInTheDocument();
     else expect(await screen.findByText('加入自选')).toBeInTheDocument();
-    fireEvent.change(screen.getByPlaceholderText(/分析 600519/), { target: { value: '风险呢' } });
+    fireEvent.change(screen.getByPlaceholderText(/现在适合买入吗/), { target: { value: '风险呢' } });
     fireEvent.click(screen.getByRole('button', { name: '发送' }));
     await waitFor(() => expect(mockStartStream).toHaveBeenLastCalledWith(
       expect.objectContaining({ message: '风险呢', context: undefined }), expect.anything()));
@@ -481,7 +481,7 @@ describe('ChatPage', () => {
     });
     mockStartStream.mockImplementationOnce(async () => undefined);
     render(<MemoryRouter initialEntries={['/chat']}><ChatPage /></MemoryRouter>);
-    const input = await screen.findByPlaceholderText(/分析 600519/);
+    const input = await screen.findByPlaceholderText(/现在适合买入吗/);
     fireEvent.change(input, { target: { value: '风险呢' } });
     fireEvent.click(screen.getByRole('button', { name: '发送' }));
     await waitFor(() => expect(mockStartStream).toHaveBeenCalledTimes(1));
@@ -497,7 +497,7 @@ describe('ChatPage', () => {
       code: 'backend_removed', status: 400, category: 'http_error' });
     mockStartStream.mockImplementationOnce(async () => undefined);
     render(<MemoryRouter initialEntries={['/chat']}><ChatPage /></MemoryRouter>);
-    const input = await screen.findByPlaceholderText(/分析 600519/);
+    const input = await screen.findByPlaceholderText(/现在适合买入吗/);
     fireEvent.change(input, { target: { value: '风险呢' } });
     fireEvent.click(screen.getByRole('button', { name: '发送' }));
     await waitFor(() => expect(mockStartStream).toHaveBeenCalledTimes(1));
@@ -867,7 +867,7 @@ describe('ChatPage', () => {
     expect(await screen.findByRole('checkbox', { name: '均线金叉' })).toBeChecked();
     expect(screen.getByRole('checkbox', { name: '趋势分析' })).not.toBeChecked();
 
-    fireEvent.change(screen.getByPlaceholderText(/分析 600519/), {
+    fireEvent.change(screen.getByPlaceholderText(/现在适合买入吗/), {
       target: { value: '继续分析' },
     });
     fireEvent.click(screen.getByRole('button', { name: '发送' }));
@@ -888,7 +888,7 @@ describe('ChatPage', () => {
     );
 
     expect(await screen.findByRole('checkbox', { name: '趋势分析' })).toBeChecked();
-    fireEvent.change(screen.getByPlaceholderText(/分析 600519/), {
+    fireEvent.change(screen.getByPlaceholderText(/现在适合买入吗/), {
       target: { value: '分析 AAPL' },
     });
     fireEvent.click(screen.getByRole('button', { name: '发送' }));
@@ -911,7 +911,7 @@ describe('ChatPage', () => {
     );
 
     expect(await screen.findByRole('checkbox', { name: '趋势分析' })).toBeChecked();
-    fireEvent.change(screen.getByPlaceholderText(/分析 600519/), {
+    fireEvent.change(screen.getByPlaceholderText(/现在适合买入吗/), {
       target: { value: '继续分析' },
     });
     fireEvent.click(screen.getByRole('button', { name: '发送' }));
@@ -942,7 +942,7 @@ describe('ChatPage', () => {
     );
 
     fireEvent.click(await screen.findByRole('checkbox', { name: '均线金叉' }));
-    fireEvent.change(screen.getByPlaceholderText(/分析 600519/), {
+    fireEvent.change(screen.getByPlaceholderText(/现在适合买入吗/), {
       target: { value: '分析 600519' },
     });
     fireEvent.click(screen.getByRole('button', { name: '发送' }));
@@ -979,12 +979,12 @@ describe('ChatPage', () => {
         <ChatPage />
       </MemoryRouter>
     );
-    fireEvent.click(await screen.findByRole('button', { name: '用缠论分析茅台' }));
+    fireEvent.click(await screen.findByRole('button', { name: '用缠论分析英伟达 NVDA' }));
 
     await waitFor(() => {
       expect(mockStartStream).toHaveBeenCalledWith(
         expect.objectContaining({
-          context: { stock_code: '600519', stock_name: '贵州茅台' },
+          context: { stock_code: 'NVDA', stock_name: '英伟达' },
         }),
         expect.any(Object),
       );
@@ -1018,7 +1018,7 @@ describe('ChatPage', () => {
     expect(skillPanel).toHaveClass('flex');
 
     fireEvent.click(screen.getByRole('checkbox', { name: '均线金叉' }));
-    fireEvent.change(screen.getByPlaceholderText(/分析 600519/), {
+    fireEvent.change(screen.getByPlaceholderText(/现在适合买入吗/), {
       target: { value: '分析 600519' },
     });
     fireEvent.click(screen.getByRole('button', { name: '发送' }));
@@ -1049,7 +1049,7 @@ describe('ChatPage', () => {
     fireEvent.click(await screen.findByRole('checkbox', { name: '趋势分析' }));
     expect(screen.getByRole('checkbox', { name: '通用分析' })).toBeChecked();
 
-    fireEvent.change(screen.getByPlaceholderText(/分析 600519/), {
+    fireEvent.change(screen.getByPlaceholderText(/现在适合买入吗/), {
       target: { value: '分析 AAPL' },
     });
     fireEvent.click(screen.getByRole('button', { name: '发送' }));
@@ -1126,12 +1126,12 @@ describe('ChatPage', () => {
 
     // Quick questions stay verbatim: the server confirms the target stock from
     // the Chinese message text, so only the strategy label is translated.
-    fireEvent.click(screen.getByRole('button', { name: '用缠论分析茅台' }));
+    fireEvent.click(screen.getByRole('button', { name: '用缠论分析英伟达 NVDA' }));
 
     await waitFor(() => {
       expect(mockStartStream).toHaveBeenCalledWith(
         expect.objectContaining({
-          message: '用缠论分析茅台',
+          message: '用缠论分析英伟达 NVDA',
           skills: ['chan_theory'],
         }),
         expect.objectContaining({
@@ -1158,12 +1158,12 @@ describe('ChatPage', () => {
     );
 
     fireEvent.click(await screen.findByRole('checkbox', { name: '均线金叉' }));
-    fireEvent.click(screen.getByRole('button', { name: '用缠论分析茅台' }));
+    fireEvent.click(screen.getByRole('button', { name: '用缠论分析英伟达 NVDA' }));
 
     await waitFor(() => {
       expect(mockStartStream).toHaveBeenCalledWith(
         expect.objectContaining({
-          message: '用缠论分析茅台',
+          message: '用缠论分析英伟达 NVDA',
           skills: ['chan_theory'],
         }),
         expect.objectContaining({
@@ -1172,7 +1172,7 @@ describe('ChatPage', () => {
         }),
       );
     });
-    expect(mockStartStream.mock.calls.at(-1)?.[0]?.context).toEqual({ stock_code: '600519', stock_name: '贵州茅台' });
+    expect(mockStartStream.mock.calls.at(-1)?.[0]?.context).toEqual({ stock_code: 'NVDA', stock_name: '英伟达' });
   });
 
   it('keeps a quick question in the input until the server accepts it', async () => {
@@ -1188,15 +1188,15 @@ describe('ChatPage', () => {
       </MemoryRouter>,
     );
 
-    const quickQuestion = await screen.findByRole('button', { name: '用缠论分析茅台' });
+    const quickQuestion = await screen.findByRole('button', { name: '用缠论分析英伟达 NVDA' });
     await waitFor(() => expect(quickQuestion).toBeEnabled());
     fireEvent.click(quickQuestion);
 
     await waitFor(() => expect(mockStartStream).toHaveBeenCalledTimes(1));
-    expect(screen.getByPlaceholderText(/分析 600519/)).toHaveValue('用缠论分析茅台');
+    expect(screen.getByPlaceholderText(/现在适合买入吗/)).toHaveValue('用缠论分析英伟达 NVDA');
   });
 
-  it('submits the A-share SMIC quick question with an unambiguous stock context', async () => {
+  it('submits the US-ticker quick question with an unambiguous stock context', async () => {
     mockGetStatus.mockResolvedValueOnce({
       backend: 'litellm',
       available: true,
@@ -1216,16 +1216,16 @@ describe('ChatPage', () => {
     );
 
     await screen.findByText('默认模型');
-    fireEvent.click(await screen.findByRole('button', { name: '用箱体震荡分析 A 股中芯国际 688981' }));
+    fireEvent.click(await screen.findByRole('button', { name: '用箱体震荡分析特斯拉 TSLA' }));
 
     await waitFor(() => {
       expect(mockStartStream).toHaveBeenCalledWith(
         expect.objectContaining({
-          message: '用箱体震荡分析 A 股中芯国际 688981',
+          message: '用箱体震荡分析特斯拉 TSLA',
           skills: ['box_oscillation'],
           context: {
-            stock_code: '688981',
-            stock_name: '中芯国际',
+            stock_code: 'TSLA',
+            stock_name: '特斯拉',
           },
         }),
         expect.objectContaining({
@@ -1239,7 +1239,7 @@ describe('ChatPage', () => {
   it('does not send a client-selected identity for a name-only question', async () => {
     mockGetStatus.mockResolvedValueOnce({ backend: 'litellm', available: true, experimental: false, errorCode: null, message: null });
     render(<MemoryRouter initialEntries={['/chat']}><ChatPage /></MemoryRouter>);
-    const input = await screen.findByPlaceholderText(/分析 600519/);
+    const input = await screen.findByPlaceholderText(/现在适合买入吗/);
     fireEvent.change(input, { target: { value: '分析茅台' } });
     fireEvent.click(screen.getByRole('button', { name: '发送' }));
     await waitFor(() => expect(mockStartStream).toHaveBeenCalledWith(
@@ -1260,7 +1260,7 @@ describe('ChatPage', () => {
       </MemoryRouter>
     );
 
-    fireEvent.change(await screen.findByPlaceholderText(/分析 600519/), {
+    fireEvent.change(await screen.findByPlaceholderText(/现在适合买入吗/), {
       target: { value: '分析阿里巴巴' },
     });
     fireEvent.click(screen.getByRole('button', { name: '发送' }));
@@ -1437,7 +1437,7 @@ describe('ChatPage', () => {
       expect(screen.queryByText('正在加载历史分析上下文；现在可直接发送追问。')).not.toBeInTheDocument();
     });
 
-    fireEvent.change(screen.getByPlaceholderText(/分析 600519/), {
+    fireEvent.change(screen.getByPlaceholderText(/现在适合买入吗/), {
       target: { value: '继续分析成交量' },
     });
     fireEvent.click(screen.getByRole('button', { name: '发送' }));
@@ -1454,7 +1454,7 @@ describe('ChatPage', () => {
       );
     });
 
-    fireEvent.change(screen.getByPlaceholderText(/分析 600519/), {
+    fireEvent.change(screen.getByPlaceholderText(/现在适合买入吗/), {
       target: { value: '如果不考虑 TTM 呢' },
     });
     fireEvent.click(screen.getByRole('button', { name: '发送' }));
@@ -1557,7 +1557,7 @@ describe('ChatPage', () => {
     });
     expect(historyApi.getDetail).not.toHaveBeenCalled();
 
-    fireEvent.change(screen.getByPlaceholderText(/分析 600519/), {
+    fireEvent.change(screen.getByPlaceholderText(/现在适合买入吗/), {
       target: { value: '继续看估值' },
     });
     fireEvent.click(screen.getByRole('button', { name: '发送' }));
@@ -1601,7 +1601,7 @@ describe('ChatPage', () => {
         stock_name: '贵州茅台', asset_type: 'stock' };
       mockStoreState.stateContract = 'authoritative';
       render(<MemoryRouter initialEntries={['/chat']}><ChatPage /></MemoryRouter>);
-      const input = await screen.findByPlaceholderText(/分析 600519/);
+      const input = await screen.findByPlaceholderText(/现在适合买入吗/);
       fireEvent.change(input, { target: { value: message } });
       fireEvent.click(screen.getByRole('button', { name: '发送' }));
       await waitFor(() => expect(mockStartStream).toHaveBeenCalledWith(
@@ -1618,7 +1618,7 @@ describe('ChatPage', () => {
     );
 
     expect(await screen.findByRole('heading', { name: '问股' })).toBeInTheDocument();
-    expect(screen.getByPlaceholderText(/分析 600519/)).toHaveValue('');
+    expect(screen.getByPlaceholderText(/现在适合买入吗/)).toHaveValue('');
     expect(historyApi.getDetail).not.toHaveBeenCalled();
   });
 
@@ -1840,7 +1840,7 @@ describe('ChatPage', () => {
       mockStoreState.stateContract = contract;
       mockStoreState.messages = [{ id: 'm-1', role: 'user', content: '分析 sh000016' }];
       render(<MemoryRouter initialEntries={['/chat']}><ChatPage /></MemoryRouter>);
-      const input = await screen.findByPlaceholderText(/分析 600519/);
+      const input = await screen.findByPlaceholderText(/现在适合买入吗/);
       expect(screen.getByLabelText('当前讨论对象')).toHaveTextContent('未确认');
       expect(screen.queryByText('加入自选')).not.toBeInTheDocument();
       fireEvent.change(input, { target: { value: '继续看支撑位' } });

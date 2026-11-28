@@ -9,6 +9,7 @@ single market.
 Fixes: https://github.com/ZhuLinsen/daily_stock_analysis/issues/644
 """
 
+import os
 import re
 from typing import Optional
 
@@ -22,7 +23,9 @@ def detect_market(stock_code: Optional[str]) -> str:
         One of 'cn', 'hk', 'us', or 'cn' as fallback.
     """
     if not stock_code:
-        return "cn"
+        # [美股定制] 讨论对象未确认时按 MARKET_REVIEW_REGION 兜底，不再硬编码 A 股；原: return "cn"
+        _region = (os.getenv("MARKET_REVIEW_REGION") or "").strip().lower()
+        return _region if _region in {"cn", "hk", "us", "jp", "kr", "tw"} else "cn"
 
     code = stock_code.strip().upper()
 

@@ -1,0 +1,45 @@
+# [美股定制] 美股放量突破：美股无涨跌停，涨幅上限放宽；去掉换手率/题材热度等 A 股条件。未经回测。
+name: us_volume_breakout
+display_name: 美股放量突破
+description: 当日放量上涨、实体饱满的突破型候选
+version: "1.0"
+category: breakout
+tags: [breakout, volume, daily_k, us]
+analysis_skills: [volume_breakout]
+style:
+  risk_profile: aggressive
+  holding_period: short_term
+  execution_style: breakout
+  market_regime: [risk_on, trend]
+  capital_profile: high_liquidity
+  ui_badge: 突破
+
+screening:
+  enabled: true
+  market_scope: [us]
+  hard_filters:
+    exclude_st: false
+    price_min: 10
+    amount_min: 100000000
+    volume_ratio_min: 2.0
+    change_pct_min: 2.0
+    change_pct_max: 15.0
+    signal_score_min: 60
+    body_pct_min: 0.5
+  tech_weight: 0.55
+  factor_weights:
+    momentum: 0.35
+    activity: 0.30
+    liquidity: 0.25
+    stability: 0.10
+  scoring_profile:
+    momentum_chase_start_pct: 8.0
+    momentum_chase_penalty_slope: 10.0
+    activity_ideal_volume_ratio: 3.0
+    activity_high_volume_ratio: 8.0
+    stability_hot_change_pct: 10.0
+  risk_profile:
+    chase_change_pct: 12.0
+    abnormal_volume_ratio: 8.0
+    weak_signal_score: 50.0
+  max_output: 5

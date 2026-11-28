@@ -45,7 +45,9 @@ import type { UiLanguage } from '../i18n/uiText';
 import { SCREENING_TEXT, screeningText, type ScreeningTextKey } from '../locales/screening';
 import { AppPage, Button, InlineAlert, Select } from '../components/common';
 
-const MARKET_IDS = ['cn'];
+const MARKET_IDS = ['us']; // [美股定制] 隐藏 A 股；原: ['cn', 'us']
+const supportsMarket = (item: ScreeningStrategy, market: string) =>
+  (item.marketScope?.length ? item.marketScope : [item.market || 'cn']).includes(market);
 const SCREEN_TASK_STORAGE_KEY = 'dsa.screening.activeScreenTask.v1';
 const SCREEN_TASK_POLL_INTERVAL_MS = 2000;
 const CUSTOM_STRATEGY_OPTION_VALUE = '__custom_strategy__';
@@ -79,7 +81,10 @@ const formatRunCreatedAt = (language: UiLanguage, value: string | null | undefin
   if (!value) {
     return SCREENING_TEXT[language].unknownTime;
   }
-  const parsed = new Date(value);
+  const utcTimestamp = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d+)?$/.test(value)
+    ? `${value}Z`
+    : value;
+  const parsed = new Date(utcTimestamp);
   if (Number.isNaN(parsed.getTime())) {
     return value;
   }
@@ -99,7 +104,8 @@ const formatHistoryStrategyName = (language: UiLanguage, strategyId: string, str
 };
 
 const formatHistoryMarketLabel = (language: UiLanguage, marketId: string | null | undefined): string =>
-  marketId === 'cn' ? SCREENING_TEXT[language].marketA : marketId || 'cn';
+  marketId === 'cn' ? SCREENING_TEXT[language].marketA
+    : marketId === 'us' ? SCREENING_TEXT[language].marketUS : marketId || 'cn';
 
 const readPersistedScreenTask = (): PersistedScreenTask | null => {
   if (typeof window === 'undefined') {
@@ -118,8 +124,8 @@ const readPersistedScreenTask = (): PersistedScreenTask | null => {
     return {
       taskId: parsed.taskId,
       runId: typeof parsed.runId === 'string' && parsed.runId.trim() ? parsed.runId : undefined,
-      market: typeof parsed.market === 'string' && parsed.market.trim() ? parsed.market : 'cn',
-      strategy: typeof parsed.strategy === 'string' && parsed.strategy.trim() ? parsed.strategy : 'dual_low',
+      market: typeof parsed.market === 'string' && MARKET_IDS.includes(parsed.market) ? parsed.market : 'us',
+      strategy: typeof parsed.market === 'string' && MARKET_IDS.includes(parsed.market) && typeof parsed.strategy === 'string' && parsed.strategy.trim() ? parsed.strategy : 'us_liquid_momentum',
       maxResults: Number.isFinite(restoredMaxResults) ? Math.min(100, Math.max(1, restoredMaxResults)) : 3,
     };
   } catch {
@@ -711,7 +717,7 @@ const buildHotspotPreviewDetail = (hotspot: ScreeningHotspot): ScreeningHotspotD
   const stocks = (hotspot.leaderStocks || []).slice(0, 10);
   return {
     enabled: true,
-    provider: 'akshare',
+    provider: 'us_gics',
     topic: hotspot.topic,
     name: hotspot.name || hotspot.topic,
     canonicalTopic: hotspot.topic,
@@ -913,8 +919,8 @@ const StockScreeningPage: React.FC = () => {
   const [statusAttempt, setStatusAttempt] = useState(0);
   const [enabled, setEnabled] = useState(false);
   const [available, setAvailable] = useState(false);
-  const [market, setMarket] = useState(restoredTask?.market || 'cn');
-  const [strategy, setStrategy] = useState(restoredTask?.strategy || 'dual_low');
+  const [market, setMarket] = useState(restoredTask?.market || 'us');
+  const [strategy, setStrategy] = useState(restoredTask?.strategy || 'us_liquid_momentum');
   const [strategies, setStrategies] = useState<ScreeningStrategy[]>([]);
   const [maxResults, setMaxResults] = useState(restoredTask?.maxResults || 3);
   const [candidates, setCandidates] = useState<ScreeningCandidate[]>([]);
@@ -1087,7 +1093,6 @@ const StockScreeningPage: React.FC = () => {
     try {
       const detail = await screeningApi.getHotspotDetail({
         topic,
-        provider: 'akshare',
         refresh: options.refresh ?? false,
         ...(options.includeSearch ? { includeSearch: true } : {}),
       });
@@ -1152,7 +1157,7 @@ const StockScreeningPage: React.FC = () => {
     setLoadingHotspots(true);
     setHotspotError(null);
     try {
-      const result = await screeningApi.getHotspots({ provider: 'akshare', top: 12, refresh });
+      const result = await screeningApi.getHotspots({ top: 11, refresh });
       const nextHotspots = result.hotspots || [];
       const nextDetails = stripHotspotSearchAugmentationByTopic(result.details || {});
       hotspotDetailsByTopicRef.current = {
@@ -1486,6 +1491,10 @@ const StockScreeningPage: React.FC = () => {
       clearScreeningResults();
     }
     setMarket(nextMarket);
+    setStrategy((current) => {
+      const options = strategies.filter((item) => supportsMarket(item, nextMarket));
+      return options.some((item) => item.id === current) ? current : options[0]?.id ?? '';
+    });
   };
 
   const handleMaxResultsChange = (nextMaxResults: number) => {
@@ -1867,11 +1876,11 @@ const StockScreeningPage: React.FC = () => {
               disabled={loading || loadingStrategies}
               placeholder=""
               options={[
-                ...strategies.map((item) => ({
+                ...strategies.filter((item) => supportsMarket(item, market)).map((item) => ({
                   value: item.id,
                   label: item.name || item.title || item.id,
                 })),
-                { value: CUSTOM_STRATEGY_OPTION_VALUE, label: copy.customStrategyOption },
+                // [美股定制] 隐藏"自定义策略…"选项；原: { value: CUSTOM_STRATEGY_OPTION_VALUE, label: copy.customStrategyOption },
               ]}
               onChange={(value) =>
                 handleStrategyChange(
@@ -1951,6 +1960,9 @@ const StockScreeningPage: React.FC = () => {
               <span>
                 {copy.snapshot} {screenMeta?.snapshotCount ?? '-'} {copy.filteredLabel} {screenMeta?.afterFilterCount ?? '-'} {copy.candidatesLabel} {screenMeta?.candidateCount ?? candidates.length}
               </span>
+              {market === 'us' && (
+                <span>{copy.snapshotTradingDate} {screenMeta?.snapshotTradingDate || '-'}</span>
+              )}
               <span>
                 {copy.rankingLabel}{screenMeta?.llmRanked ? copy.reranking : screenMeta ? copy.deterministicFactors : '-'}
                 {screenMeta?.llmModelUsed ? ` · ${screenMeta.llmModelUsed}` : ''}
@@ -2019,6 +2031,9 @@ const StockScreeningPage: React.FC = () => {
                     ? item.explanationQuality?.whySelected || 'unknown'
                     : 'unknown';
                   const llmInsightAvailable = hasLlmInsight(item);
+                  const dsaQuote = item.dsaContext?.quote;
+                  const quoteTime = typeof dsaQuote?.providerTimestamp === 'string'
+                    ? dsaQuote.providerTimestamp : undefined;
                   const dsaWarnings = item.dsaContext?.warnings || [];
                   const dsaNews = item.dsaNews || [];
                   const dsaEvents = item.dsaEvents || [];
@@ -2029,7 +2044,12 @@ const StockScreeningPage: React.FC = () => {
                         <td className="px-4 py-3 font-mono font-semibold text-foreground">{item.code}</td>
                         <td className="px-4 py-3 font-semibold text-foreground">{item.name || '-'}</td>
                         <td className="px-4 py-3 text-secondary-text">{item.industry || '-'}</td>
-                        <td className="px-4 py-3 text-secondary-text">{formatNumber(item.price)}</td>
+                        <td className="px-4 py-3 text-secondary-text">
+                          {formatNumber(item.price)}{market === 'us' && item.price != null ? ' USD' : ''}
+                          {market === 'us' && screenMeta?.snapshotTradingDate && (
+                            <span className="block text-xs">{screenMeta.snapshotTradingDate} ET</span>
+                          )}
+                        </td>
                         <td className="px-4 py-3 text-secondary-text">{formatNumber(item.changePct)}%</td>
                         <td className="px-4 py-3 font-bold text-cyan">{formatScore(item.score)}</td>
                         <td className="px-4 py-3 text-secondary-text">{factorRanking ? copy.factorRanking : formatScore(item.llmScore)}</td>
@@ -2084,6 +2104,13 @@ const StockScreeningPage: React.FC = () => {
                                     {copy.deepAnalysis}
                                   </button>
                                 </div>
+                                {market === 'us' && typeof dsaQuote?.price === 'number' ? (
+                                  <div className="text-xs text-secondary-text">
+                                    {copy.supplementalQuote} {formatNumber(dsaQuote.price)} USD ·{' '}
+                                    {typeof dsaQuote.source === 'string' ? dsaQuote.source : '-'} ·{' '}
+                                    {formatRunCreatedAt(language, quoteTime)}
+                                  </div>
+                                ) : null}
                                 {item.dsaAnalysisSummary ? (
                                   <div>
                                     <p className="text-xs font-semibold text-secondary-text">{copy.enrichedSummary}</p>

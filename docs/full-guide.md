@@ -192,6 +192,8 @@ daily_stock_analysis/
 | `LONGBRIDGE_PRINT_QUOTE_PACKAGES` | 连接时是否打印行情包（未设置时默认 `false`；设为 `1`/`true`/`yes` 开启） | 可选 |
 | `ENABLE_CHIP_DISTRIBUTION` | 启用筹码分布（Actions 默认 false；需筹码数据时在 Variables 中设为 true，接口可能不稳定） | 可选 |
 
+美股新闻在通过现有时效和相关性筛选后，按标题和摘要将可能为英文的结果排在前面。其他语言和无法判断语言的结果仍可进入报告。此规则适用于美股个股和美股大盘，也适用于明确指定美股市场的题材检索。报告输出语言仍由 `REPORT_LANGUAGE` 控制。
+
 妙想筹码/资金流在同一进程内共享网络请求准入锁：进入查询方法时若已有请求未结束，新查询直接跳过，不在此锁上排队。资金流补充的超时隔离保持到实际后台请求退出，其他数据源仍可回退；不取消已经发出的请求，也不改变管理器原有的筹码调用串行化。该补充源通过能力检查排除所有日线请求，并在选表和解析时统一支持字典/列表形式的 `nameMap`。
 
 妙想资金流仅使用明确的主力净流入金额指标；收盘价、占比及缺失金额不会作为资金流回退值。最新交易日金额缺失时保持未知，5/10 日窗口包含缺失金额时不输出合计，不使用更早日期补位。
@@ -1651,6 +1653,10 @@ P3 开始，生命周期由 `DecisionSignalService` 统一补齐：显式传入�
 - `PATCH /api/v1/decision-signals/{signal_id}/status`：更新合法状态和可选 `metadata`；省略 metadata 时保留原值，显式 `null` 时清空为 SQL `NULL`，object 时整包替换。正式 `decision_profile` 非 `NULL` 时会覆盖 metadata 中的冲突 profile；正式字段为 legacy `NULL` 时会移除请求 object 中的 profile key，且不会提升正式字段。`expired/invalidated/closed/archived` 等 terminal 状态不能直接 PATCH 回 `active`，expired 续期仍只能重新 `POST` active + 未来 `expires_at`。
 - `GET /api/v1/decision-signals/latest/{stock_code}`：按股票查询最新 active 信号，默认 `limit=1`。
 
+选择股票后页面跳到该股票的最新建议；提交列表筛选后跳到筛选结果。时间线在单一风格没有匹配时可一键查看全部风格。
+
+当前有效建议每个市场、股票、风格、市场阶段和周期只展示最新一条；完整历史仍可查询。新生成的美股多日建议，从信号日期之后的首个交易日开始计数，在对应交易日收盘到期，遇节假日顺延。交易日历不可用时，仍按自然日计算。置信度显示高、中、低。美股选股表格注明行情交易日，候选补充报价单独标注来源与供应商时间。
+
 读取入口会懒过期：列表、详情和 latest 查询前会把已到 `expires_at` 的 active 信号标为 expired；创建时已过期的 active 信号会直接保存为 expired；同源 expired 信号只能通过重新 `POST` active + 未来 `expires_at` 的方式延展，`PATCH /status` 不接受 `expires_at`。`expired|invalidated|closed|archived` 不会被 PATCH 直接复活，`closed|invalidated|archived` 也不会被 create 路径复活。相反信号自动失效会合并写入旧信号 `metadata`：`invalidated_by_signal_id`、`invalidated_reason`、`invalidated_at`、`previous_status`；正式 profile 非 `NULL` 时同步 metadata profile，正式 profile 为 legacy `NULL` 时保留原 metadata profile 且不提升正式字段。旧 metadata JSON 损坏或不是 object 时会替换为失效 metadata 并写入对应 replacement marker，不阻断新信号创建。时间字段按 UTC 归一化为无时区 `datetime` 保存和比较；带时区输入会先转为 UTC 后去掉 `tzinfo`，无时区输入按 UTC 处理，API 响应继续返回不带时区后缀的 ISO 字符串。股票代码入库与查询按 `market` 确定性归一化：A 股 `600519`、`SH600519`、`600519.SH` 等常见变体按同一代码匹配；港股 `00700`、`HK00700`、`00700.HK` 按 `HK00700` 匹配；美股 ticker 统一大写。`holding_only=true` 只读取 active 账户下 `portfolio_positions` 中 `quantity > 0` 的缓存持仓，并按持仓 `(market, stock_code)` 匹配信号，可选 active `account_id`；该查询不会调用组合 snapshot replay，无缓存时返回空结果，需先通过 portfolio snapshot API 刷新缓存。
 
 `source_report_id` 可为空且不强制校验历史记录存在；删除历史记录时只显式清理 `source_type=analysis` 且 `source_report_id` 命中实际删除 ID 的历史绑定信号，`manual/agent/alert/market_review` 等弱引用信号不会仅因 ID 碰撞被删除；列表接口支持按 `source_report_id` 和 `trace_id` 做 typed filter。`task_id`、`alert_trigger_id` 等后续关联字段先放入 `metadata`，P1 不新增独立列，也不提供 typed filter，后续联动阶段再提升为独立契约。JSON 字段、长文本字段和展示型短文本字段（`stock_name/source_agent/trigger_source/action_label`）会在写入前执行信号专用脱敏，覆盖敏感 key、Bearer、Authorization/Cookie header 或赋值、token-like 字符串、其他敏感赋值、webhook URL、URL userinfo 以及带敏感 query/fragment 参数的 URL；普通证据 URL 会保留以保证来源可追溯，且长文本不会套用诊断文本的 300 字符截断。`trace_id` 是同源去重身份字段，若包含会被脱敏的敏感 credential，API 会拒绝请求而不是保存有损 redaction 后的值。
@@ -1820,6 +1826,12 @@ FastAPI 提供 RESTful API 服务，支持配置管理和触发分析。
 | `/api/health` | GET | 健康检查 |
 | `/docs` | GET | API Swagger 文档 |
 
+个股报告的「相关资讯」显示与该报告关联的来源及已知发布日期。「重新读取」会重新查询已关联的资讯；重新分析会发起新的检索。盈利与估值等模型判断见完整报告。资讯默认展示前四条，展开可查看其余来源。首页操作建议与历史个股列表使用同一结构化操作标签。
+
+选股页选择「美股」后，可运行「美股流动性与动量」。默认扫描内置的 49 只美股大盘股。已有的 `SCREENING_US_TICKERS` 可指定逗号分隔的股票代码，并优先于内置池。初版使用 Yahoo Finance 日线，门槛为股价至少 10 美元、单日成交额至少 5,000 万美元、涨幅至少 0.5%。结果按动量和流动性打分，属于候选名单。
+
+选股历史使用浏览器本地时间。美股运行详情标注行情实际交易日（美东），同一批次较旧的日线会被排除。个股报告将财务期末和财报发布日期分开，未确认在新闻窗口内发布的财务数据只作为背景。
+
 > 说明：`POST /api/v1/analysis/analyze` 在 `async_mode=false` 时仅支持单只股票；批量 `stock_codes` 需使用 `async_mode=true`。异步 `202` 响应对单股返回 `task_id`，对批量返回 `accepted` / `duplicates` 汇总结构。
 > 说明：`POST /api/v1/analysis/analyze` 支持使用 `skills` 传入策略 skill ID 列表；若未传则按服务端默认策略执行。为兼容历史调用，`strategies` 字段仍作为兼容别名保留。
 > 说明：`POST /api/v1/analysis/analyze` 支持 `analysis_phase=auto|premarket|intraday|postmarket`，默认 `auto`。非 `auto` 只覆盖本次分析阶段与派生阶段标记，不改写真实交易日历时间；accepted response、内存 task status、任务列表和 SSE 会回显请求阶段，最终报告阶段以 `report.meta.market_phase_summary.phase` 为准。
@@ -1972,6 +1984,8 @@ A: 检查是否启用了 Actions，以及 cron 表达式是否正确（注意是
 
 ## Agent 工具数据缓存与持久化
 
+美股个股报告的价格和交易点位按美元生成。问股模型回退全部失败时，用户界面显示简短错误提示。
+
 - `get_daily_history` 会先尝试复用本地 `stock_daily` 日线缓存；缓存新鲜且至少覆盖首页默认的 30 条记录时，不再重复请求外部数据源。
 - 当 Agent 请求的天数多于本地缓存记录数时，工具会返回实际可用记录，并通过 `partial_cache=true`、`requested_days`、`actual_records` 标明这是部分缓存命中。
 - 缓存缺失或过期时，工具仍会按原逻辑从数据源获取日线数据；获取成功后会 best-effort 写回 `stock_daily`，保存失败不会阻断 Agent 回复。
@@ -2085,3 +2099,9 @@ worker 会把 `triggered`、`skipped`、`degraded`、`failed` 写入 `alert_trig
 - 仅开放 `ToolSurface` 中声明为 `read_only=True` 的工具，以及 `resolve_stock`、`start_stock_analysis`、`get_analysis_status`、`get_latest_report`。
 - 默认关闭 `get_portfolio_snapshot` 与所有写配置能力；`start_stock_analysis` 默认 `notify=False`，避免外部 Agent 自动触发群推送。
 - `start_stock_analysis` 会消耗模型调用额度并保存本地分析报告；部分行情与检索工具可能更新本地缓存。
+
+## 持仓页的 Alpaca 限价交易
+
+持仓页的「模拟／实盘交易」在本页确认和提交整股限价单。默认打开模拟盘，开关切换到实盘会使用另一组账户凭据。也可在未连接的模式下填写 API Key ID 和 Secret Key，点「验证并连接」。页面连接只在当前服务进程中有效，重启后需重新连接。若需要通过环境变量配置，分别为本地服务进程配置 `DSA_ALPACA_PAPER_KEY_ID`、`DSA_ALPACA_PAPER_SECRET_KEY`，以及 `DSA_ALPACA_LIVE_KEY_ID`、`DSA_ALPACA_LIVE_SECRET_KEY`，再重启服务。凭据仅由后端读取。交易入口只接受本机浏览器访问。
+
+订单为常规交易时段的 DAY 限价单。买入设最高价，卖出设最低价；可能部分成交或不成交。券商订单与本地持仓记账分开显示。若提交结果未知，保留同一请求编号并按该编号重试。

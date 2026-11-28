@@ -79,7 +79,7 @@ def screen(
 
     Args:
         strategy: Strategy name (matches a YAML file in strategies/).
-        market: Market scope, currently only "cn".
+        market: Market scope, either "cn" or "us".
         max_output: Override max output count from strategy.
         use_llm: Whether to use LLM for L2 ranking.
         llm_context: Optional market/news/theme context supplied to the LLM ranker.
@@ -179,6 +179,7 @@ def screen(
         degradation.extend(f"Industry/concepts enrichment: {item}" for item in industry_notes)
     snapshot_count = len(snapshot_df)
     snapshot_source = str(snapshot_df.attrs.get("snapshot_source", ""))
+    snapshot_trading_date = str(snapshot_df.attrs.get("snapshot_trading_date", ""))
     source_errors = [str(item) for item in snapshot_df.attrs.get("source_errors", [])]
     degradation.extend(f"Snapshot source fallback: {item}" for item in source_errors)
     if bool(snapshot_df.attrs.get("fallback_used")):
@@ -192,13 +193,13 @@ def screen(
 
     # 3. L1 hard filter. If a strategy needs daily features, first apply only
     # snapshot-safe filters, then enrich a narrowed candidate pool.
-    if explain_filters:
-        snapshot_waterfall = hard_filter_waterfall(snapshot_df, snapshot_filters)
-        if snapshot_waterfall:
-            degradation.append(
-                "Snapshot hard-filter waterfall: "
-                + _format_filter_waterfall(snapshot_waterfall)
-            )
+    snapshot_waterfall = hard_filter_waterfall(snapshot_df, snapshot_filters)
+    if snapshot_waterfall and explain_filters:
+        degradation.append(
+            "Snapshot hard-filter waterfall: "
+            + _format_filter_waterfall(snapshot_waterfall)
+        )
+    funnel_steps: list[dict[str, object]] = [dict(step) for step in snapshot_waterfall] if snapshot_waterfall else []
     df = apply_hard_filters(snapshot_df, snapshot_filters)
     after_filter_count = len(df)
     _emit_progress(
@@ -216,6 +217,7 @@ def screen(
             run_id=run_id,
             degradation=[*degradation, "No candidates after hard filter"],
             snapshot_source=snapshot_source,
+            snapshot_trading_date=snapshot_trading_date,
             source_errors=source_errors,
             strategy_version=strat.version,
             strategy_category=strat.category,
@@ -224,6 +226,8 @@ def screen(
             daily_enriched=False,
             risk_enabled=config.risk_enabled,
             portfolio_diversity_enabled=config.portfolio_diversity_enabled,
+            funnel=funnel_steps,
+            strategy_max_output=screening.max_output,
         )
 
     daily_enriched = False
@@ -276,13 +280,13 @@ def screen(
                 suffix = f" | +{len(daily_errors) - 5} more" if len(daily_errors) > 5 else ""
                 degradation.append(f"Daily K-line enrichment row errors: {sample}{suffix}")
             if daily_needed:
-                if explain_filters:
-                    daily_waterfall = hard_filter_waterfall(enriched, screening.hard_filters)
-                    if daily_waterfall:
-                        degradation.append(
-                            "Daily hard-filter waterfall: "
-                            + _format_filter_waterfall(daily_waterfall)
-                        )
+                daily_waterfall = hard_filter_waterfall(enriched, screening.hard_filters)
+                if daily_waterfall and explain_filters:
+                    degradation.append(
+                        "Daily hard-filter waterfall: "
+                        + _format_filter_waterfall(daily_waterfall)
+                    )
+                funnel_steps.extend(dict(step) for step in daily_waterfall)
                 daily_filter_rejections = hard_filter_rejection_summary(
                     enriched,
                     screening.hard_filters,
@@ -317,12 +321,15 @@ def screen(
             run_id=run_id,
             degradation=[*degradation, "No candidates after daily hard filter"],
             snapshot_source=snapshot_source,
+            snapshot_trading_date=snapshot_trading_date,
             source_errors=source_errors,
             post_analyzers=analyzer_names,
             daily_enriched=daily_enriched,
             daily_enrich_count=daily_enrich_count,
             risk_enabled=config.risk_enabled,
             portfolio_diversity_enabled=config.portfolio_diversity_enabled,
+            funnel=funnel_steps,
+            strategy_max_output=screening.max_output,
         )
 
     # 4. Compute screen_score
@@ -551,6 +558,7 @@ def screen(
         ranking_mode="llm" if llm_ranked else "factor",
         degradation=degradation,
         snapshot_source=snapshot_source,
+        snapshot_trading_date=snapshot_trading_date,
         source_errors=source_errors,
         deep_analysis_requested=("dsa" in analyzer_names),
         post_analyzers=analyzer_names,
@@ -562,6 +570,8 @@ def screen(
         result_variant_applied=selection_variant.applied,
         result_variant_pool_size=selection_variant.pool_size,
         result_variant_rotated_slots=selection_variant.rotated_slots,
+        funnel=funnel_steps,
+        strategy_max_output=screening.max_output,
     )
 
 

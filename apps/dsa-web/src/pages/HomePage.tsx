@@ -1952,7 +1952,7 @@ const HomePage: React.FC = () => {
                           {t('home.quickTryLabel')}
                         </span>
                         {[
-                          { code: '600519', label: t('home.quickTryMoutai') },
+                          { code: 'NVDA', label: t('home.quickTryNvidia') },
                           { code: 'hk00700', label: t('home.quickTryTencent') },
                           { code: 'AAPL', label: t('home.quickTryApple') },
                           { code: '2330.TW', label: t('home.quickTryTsmc') },

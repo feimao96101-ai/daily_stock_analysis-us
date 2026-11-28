@@ -612,6 +612,8 @@ export interface HistoryListResponse {
 
 /** News item */
 export interface NewsIntelItem {
+  source?: string;
+  publishedDate?: string;
   title: string;
   snippet: string;
   url: string;

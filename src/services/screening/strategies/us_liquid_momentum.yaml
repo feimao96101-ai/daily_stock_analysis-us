@@ -1,0 +1,18 @@
+name: us_liquid_momentum
+display_name: 美股流动性与动量
+description: 从美股股票池中筛选成交活跃、最近一个交易日上涨的候选
+version: "1.0"
+category: trend
+tags: [momentum, liquidity]
+screening:
+  enabled: true
+  market_scope: [us]
+  hard_filters:
+    exclude_st: false
+    price_min: 10
+    amount_min: 50000000
+    change_pct_min: 0.5
+  factor_weights:
+    momentum: 0.5
+    liquidity: 0.5
+  max_output: 5

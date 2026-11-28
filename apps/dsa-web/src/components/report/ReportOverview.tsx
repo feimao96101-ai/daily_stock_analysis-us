@@ -4,8 +4,9 @@ import type {
   ReportMeta,
   ReportSummary as ReportSummaryType,
 } from '../../types/analysis';
-import { Badge, Button, Card, ScoreGauge } from '../common';
+import { Badge, Button, Card } from '../common';
 import { formatDateTime } from '../../utils/format';
+import { buildDecisionActionLabelMap, getDecisionActionLabel } from '../../utils/decisionAction';
 import { getMarketPhaseSummaryLabel, getPartialBarLabel } from '../../utils/marketPhase';
 import { getReportText, normalizeReportLanguage } from '../../utils/reportLanguage';
 import { useUiLanguage } from '../../contexts/UiLanguageContext';
@@ -171,6 +172,9 @@ export const ReportOverview: React.FC<ReportOverviewProps> = ({
   const { t } = useUiLanguage();
   const reportLanguage = normalizeReportLanguage(meta.reportLanguage);
   const text = getReportText(reportLanguage);
+  const operationLabel = summary.action || summary.actionLabel
+    ? getDecisionActionLabel(summary.action, summary.actionLabel, null, text.noAdvice, buildDecisionActionLabelMap(t))
+    : summary.operationAdvice || text.noAdvice;
   const marketPhaseLabel = getMarketPhaseSummaryLabel(meta.marketPhaseSummary, reportLanguage);
   const partialBarLabel = meta.marketPhaseSummary?.isPartialBar === true
     ? getPartialBarLabel(reportLanguage)
@@ -333,7 +337,7 @@ export const ReportOverview: React.FC<ReportOverviewProps> = ({
                 <div className="space-y-1.5">
                   <h4 className="home-insight-title text-[11px] font-medium uppercase tracking-[0.16em]">{text.actionAdvice}</h4>
                   <p className="home-insight-body text-sm leading-6">
-                    {summary.operationAdvice || text.noAdvice}
+                    {operationLabel}
                   </p>
                 </div>
               </div>
@@ -402,9 +406,12 @@ export const ReportOverview: React.FC<ReportOverviewProps> = ({
             </Card>
           )}
           <Card variant="bordered" padding="md" className="home-panel-card home-rail-card !overflow-visible">
-            <div className="text-center">
-              <h3 className="mb-5 text-sm font-medium tracking-wide text-foreground">{text.marketSentiment}</h3>
-              <ScoreGauge score={summary.sentimentScore} size="lg" language={reportLanguage} />
+            <div className="flex items-center justify-between gap-3">
+              <h3 className="text-sm font-medium text-foreground">{text.stockAssessmentScore}</h3>
+              <div className="shrink-0 font-mono text-xl font-semibold tabular-nums text-foreground">
+                {Number.isFinite(summary.sentimentScore) ? summary.sentimentScore : text.noValue}
+                {Number.isFinite(summary.sentimentScore) && <span className="text-xs text-muted-text"> / 100</span>}
+              </div>
             </div>
           </Card>
         </div>

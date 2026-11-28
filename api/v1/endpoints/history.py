@@ -472,16 +472,17 @@ def get_stock_bar(
                 record.operation_advice,
                 _raw_result_value(raw_result, "operation_advice"),
             )
+            explicit_action = _raw_result_value(raw_result, "action")
             action_fields = build_action_fields(
                 operation_advice=operation_advice,
-                explicit_action=_raw_result_value(raw_result, "action"),
+                explicit_action=explicit_action,
                 report_type=record.report_type,
                 report_language=normalize_report_language(
                     _raw_result_value(raw_result, "report_language")
                 ),
                 sentiment_score=sentiment_score,
                 guardrail_reason=_extract_guardrail_reason(raw_result),
-                align_with_score=True,
+                align_with_score=not explicit_action,
             )
 
             items.append(
@@ -814,7 +815,9 @@ def get_history_news(
             NewsIntelItem(
                 title=item.get("title", ""),
                 snippet=item.get("snippet"),
-                url=item.get("url", "")
+                url=item.get("url", ""),
+                source=item.get("source", ""),
+                published_date=item.get("published_date", ""),
             )
             for item in items
         ]

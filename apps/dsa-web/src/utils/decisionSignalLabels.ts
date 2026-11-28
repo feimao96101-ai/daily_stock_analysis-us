@@ -9,6 +9,14 @@ import type { UiTextKey } from '../i18n/uiText';
 
 type Translator = (key: UiTextKey) => string;
 
+export function formatDecisionSignalConfidence(value: number | null | undefined, t: Translator): string {
+  if (value == null || !Number.isFinite(value)) return '-';
+  const normalized = value > 1 ? value / 100 : value;
+  if (normalized >= 0.7) return t('decisionSignals.confidenceHigh');
+  if (normalized >= 0.5) return t('decisionSignals.confidenceMedium');
+  return t('decisionSignals.confidenceLow');
+}
+
 const MARKET_LABEL_KEYS: Record<DecisionSignalMarket, UiTextKey> = {
   cn: 'decisionSignals.market.cn',
   hk: 'decisionSignals.market.hk',

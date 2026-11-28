@@ -863,6 +863,11 @@ class HistoryService:
                     "title": record.title,
                     "snippet": snippet,
                     "url": record.url,
+                    "source": getattr(record, "source", None) or "",
+                    "published_date": (
+                        record.published_date.isoformat()[:10]
+                        if isinstance(getattr(record, "published_date", None), date) else ""
+                    ),
                 })
 
             return items

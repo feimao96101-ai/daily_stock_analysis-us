@@ -58,6 +58,22 @@ def test_convert_messages_preserves_reasoning_blocks_and_provider_specific_field
     assert "_trace_provider" not in converted[0]
 
 
+def test_convert_messages_skips_orphaned_tool_results() -> None:
+    adapter = LLMToolAdapter.__new__(LLMToolAdapter)
+    messages = [
+        {"role": "tool", "tool_call_id": "orphan", "content": "stale output"},
+        {"role": "assistant", "content": None, "tool_calls": [
+            {"id": "matched", "name": "quote", "arguments": {"code": "AAPL"}}
+        ]},
+        {"role": "tool", "tool_call_id": "matched", "content": "quote output"},
+    ]
+
+    converted = adapter._convert_messages(messages, target_model="gemini/gemini-test")
+
+    assert [message["role"] for message in converted] == ["assistant", "tool"]
+    assert converted[-1]["tool_call_id"] == "matched"
+
+
 def test_convert_messages_only_sends_provider_trace_to_matching_target_model() -> None:
     adapter = LLMToolAdapter.__new__(LLMToolAdapter)
     messages = [

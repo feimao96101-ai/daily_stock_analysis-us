@@ -816,9 +816,9 @@ def _board_heat_state(
 def _board_heat_score(*, change_pct: float | None, rank: float | None) -> float:
     score = 50.0
     if change_pct is not None:
-        score += change_pct * 6.0
+        score += change_pct * 2.5
     if rank is not None and rank > 0:
-        score += max(0.0, 12.0 - min(rank, 12.0))
+        score += max(0.0, 8.0 - min(rank, 8.0))
     return round(max(0.0, min(score, 100.0)), 4)
 
 

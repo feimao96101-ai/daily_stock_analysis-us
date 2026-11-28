@@ -204,6 +204,18 @@ class EnglishStockPromptTemplateTestCase(unittest.TestCase):
         self.assertIn("专注于趋势交易", system_prompt)
         self.assertNotIn("Decision Dashboard", system_prompt)
 
+    def test_us_price_units_are_dollars_in_chinese_prompts(self) -> None:
+        analyzer = _make_analyzer(legacy=True)
+        config = SimpleNamespace(news_max_age_days=3, news_strategy_profile="short")
+        with patch("src.analyzer.get_config", return_value=config):
+            prompt = analyzer._format_prompt(_rich_context(), "Apple", report_language="zh")
+        system_prompt = analyzer._get_analysis_system_prompt("zh", stock_code="AAPL")
+
+        self.assertIn(" 美元 |", prompt)
+        self.assertNotIn(" 元 |", prompt)
+        self.assertIn("XX美元", system_prompt)
+        self.assertNotIn("XX元", system_prompt)
+
     def test_english_audit_markers_match_english_prompt_headers(self) -> None:
         markers = {
             marker["marker_name"]: marker["text"]

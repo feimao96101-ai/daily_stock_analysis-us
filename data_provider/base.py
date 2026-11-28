@@ -2583,8 +2583,16 @@ class DataFetcherManager:
         if is_us or is_hk:
             prefer_lb = self._longbridge_preferred() and not is_us_index
             if is_us:
-                primary_src = "LongbridgeFetcher" if prefer_lb else "YfinanceFetcher"
-                secondary_src = "YfinanceFetcher" if prefer_lb else "LongbridgeFetcher"
+                if prefer_lb:
+                    primary_src = "LongbridgeFetcher"
+                    secondary_src = "YfinanceFetcher"
+                elif not is_us_index and self._get_fetcher_by_name("FinnhubFetcher", capability="realtime_quote") is not None:
+                    # Finnhub 已配置时美股个股实时行情首选 Finnhub，YFinance 兜底
+                    primary_src = "FinnhubFetcher"
+                    secondary_src = "YfinanceFetcher"
+                else:
+                    primary_src = "YfinanceFetcher"
+                    secondary_src = "LongbridgeFetcher"
                 market_label = "US index" if is_us_index else "US"
                 primary_kw: dict = {}
                 secondary_kw: dict = {}

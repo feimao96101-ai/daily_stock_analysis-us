@@ -301,11 +301,195 @@ class ScreeningOpportunitiesApiTestCase(unittest.TestCase):
         self.assertTrue(hasattr(provider, "stock_board_industry_name_em"))
         self.assertEqual(discover.call_args.kwargs["top"], 3)
 
-    def test_hotspots_default_provider_uses_dsa_eastmoney_provider(self) -> None:
+    def test_hotspots_refresh_appends_history_records(self) -> None:
+        config = self._config(enabled=True)
+
+        class HotspotRows(list):
+            provider_used = "akshare"
+            fallback_used = False
+            source_errors = []
+            stale = False
+            stale_age_hours = None
+
+        rows = HotspotRows([
+            {"topic": "AI算力", "name": "AI算力", "heat_score": 88.0, "change_pct": 6.2},
+            {"topic": "钼", "name": "钼", "heat_score": 82.0, "change_pct": 4.0},
+        ])
+
+        discover = MagicMock(return_value=rows)
+        append_history = MagicMock()
+
+        with tempfile.TemporaryDirectory() as tmpdir:
+            data_dir = Path(tmpdir)
+            cache_path = data_dir / "hotspots.json"
+            with (
+                patch.dict(os.environ, {"SCREENING_DATA_DIR": str(data_dir)}, clear=False),
+                patch("src.services.screening_service._get_screening_status_snapshot", return_value=({}, True, {})),
+                patch("src.services.screening_service._resolve_hotspot_provider", return_value=("akshare", "akshare")),
+                patch(
+                    "src.services.screening_service.screening_hotspot",
+                    new=SimpleNamespace(discover_hotspots=discover, append_hotspot_history=append_history),
+                ),
+            ):
+                payload = self._hotspots(config=config, provider="akshare", top=2, refresh=True)
+
+        self.assertEqual(payload["hotspot_count"], 2)
+        append_history.assert_called_once()
+        history_path, history_rows = append_history.call_args.args[0], append_history.call_args.args[1]
+        self.assertEqual(history_path, data_dir / "hotspot.history.jsonl")
+        self.assertEqual(len(history_rows), 2)
+        self.assertEqual(history_rows[0]["topic"], "AI算力")
+
+    def test_board_heat_score_differentiates_by_change_pct(self) -> None:
+        from src.services.screening.industry import _board_heat_score
+
+        low = _board_heat_score(change_pct=2.0, rank=5)
+        middle = _board_heat_score(change_pct=6.0, rank=5)
+        high = _board_heat_score(change_pct=10.0, rank=5)
+        self.assertLess(low, middle)
+        self.assertLess(middle, high)
+        self.assertLess(high, 100.0)
+        self.assertLess(middle, 100.0)
+
+    def test_board_heat_score_still_caps_at_hundred(self) -> None:
+        from src.services.screening.industry import _board_heat_score
+
+        capped = _board_heat_score(change_pct=30.0, rank=1)
+        self.assertEqual(capped, 100.0)
+        flat = _board_heat_score(change_pct=None, rank=None)
+        self.assertEqual(flat, 50.0)
+
+    def test_concept_constituents_skip_fallback_when_live_frames_exist(self) -> None:
+        provider = screening_service.DsaEastMoneyHotspotProvider()
+        live = pd.DataFrame({"名称": ["中际旭创", "寒武纪"], "最新价": [10.0, 20.0]})
+        fallback = MagicMock()
+        related = MagicMock(return_value=pd.DataFrame())
+        with (
+            patch.object(provider, "_fetch_constituent_sources", return_value=[live]),
+            patch.object(provider, "_fallback_constituents", fallback),
+            patch.object(provider, "_related_hotspot_constituents", related),
+            patch.object(provider, "_merge_constituent_frames", side_effect=lambda frames: frames[0]),
+        ):
+            frame = provider.stock_board_concept_cons_em("AI算力")
+
+        fallback.assert_not_called()
+        self.assertEqual(len(frame), 2)
+
+    def test_concept_constituents_append_fallback_when_all_live_frames_empty(self) -> None:
+        provider = screening_service.DsaEastMoneyHotspotProvider()
+        empty_live = pd.DataFrame()
+        fallback = MagicMock(return_value=pd.DataFrame({"名称": ["中际旭创"]}))
+        related = MagicMock(return_value=pd.DataFrame())
+        with (
+            patch.object(provider, "_fetch_constituent_sources", return_value=[empty_live]),
+            patch.object(provider, "_fallback_constituents", fallback),
+            patch.object(provider, "_related_hotspot_constituents", related),
+            patch.object(provider, "_merge_constituent_frames", side_effect=lambda frames: pd.concat([f for f in frames if f is not None and not f.empty]) if any(f is not None and not f.empty for f in frames) else pd.DataFrame()),
+        ):
+            frame = provider.stock_board_concept_cons_em("AI算力")
+
+        fallback.assert_called_once_with("AI算力")
+        self.assertEqual(len(frame), 1)
+
+    def test_hotspots_default_provider_uses_us_gics_path(self) -> None:
+        # The page now shows US GICS industry hotspots; the eastmoney chain is
+        # no longer the default (kept for explicit akshare requests).
         provider_name, provider = screening_service._resolve_hotspot_provider("")
 
-        self.assertEqual(provider_name, "akshare")
-        self.assertIsInstance(provider, screening_service.DsaEastMoneyHotspotProvider)
+        self.assertEqual(provider_name, "us_gics")
+        self.assertEqual(provider, "us_gics")
+
+    def test_hotspots_default_provider_returns_us_gics_payload(self) -> None:
+        # Default (no provider) path: US GICS industry hotspots from the S&P 500
+        # daily cache. No eastmoney, no cache, no network.
+        from src.services.screening.hotspot import HotspotSummary, HotspotResults
+
+        config = self._config(enabled=True)
+        rows = [
+            HotspotSummary(
+                topic="Materials",
+                name="Materials",
+                rank=1,
+                change_pct=2.17,
+                heat_score=62.4,
+                stage="初次异动",
+                sample_stock_count=24,
+                leaders=["IP", "SW", "CRH"],
+            ),
+            HotspotSummary(
+                topic="Energy",
+                name="Energy",
+                rank=2,
+                change_pct=1.55,
+                heat_score=59.9,
+                stage="初次异动",
+                sample_stock_count=21,
+                leaders=["EXE"],
+            ),
+        ]
+        raw = HotspotResults(
+            rows,
+            provider_used="us_gics",
+            source_errors=["FDXF: missing/invalid daily closes"],
+        )
+
+        app = FastAPI()
+        app.include_router(screening_endpoint.router, prefix="/api/v1/screening")
+        app.dependency_overrides[screening_endpoint.get_config_dep] = lambda: config
+        with (
+            patch("src.services.screening_service._get_screening_status_snapshot", return_value=({}, True, {})),
+            patch("src.services.screening.us_industry_hotspot.build_us_industry_hotspots", return_value=raw),
+        ):
+            response = TestClient(app).get("/api/v1/screening/hotspots?top=11&refresh=false")
+
+        self.assertEqual(response.status_code, 200)
+        payload = response.json()
+
+        self.assertEqual(payload["provider"], "us_gics")
+        self.assertEqual(payload["provider_used"], "us_gics")
+        self.assertFalse(payload["fallback_used"])
+        self.assertFalse(payload["cache_used"])
+        self.assertEqual(payload["hotspot_count"], 2)
+        self.assertEqual(payload["source_errors"], ["FDXF: missing/invalid daily closes"])
+        first, second = payload["hotspots"]
+        self.assertEqual(first["name"], "Materials")
+        self.assertEqual(first["rank"], 1)
+        self.assertEqual(first["heat_score"], 62.4)
+        self.assertEqual(first["sample_stock_count"], 24)
+        self.assertEqual(second["name"], "Energy")
+
+    def test_hotspot_detail_default_provider_returns_us_gics_detail(self) -> None:
+        from src.services.screening.hotspot import HotspotDetail, HotspotStock, HotspotSummary
+
+        config = self._config(enabled=True)
+        summary = HotspotSummary(
+            topic="Materials",
+            name="Materials",
+            rank=1,
+            change_pct=2.17,
+            heat_score=62.4,
+            stage="初次异动",
+            sample_stock_count=24,
+            leaders=["IP", "SW"],
+        )
+        stocks = [HotspotStock(code="IP", change_pct=4.77), HotspotStock(code="SW", change_pct=4.26)]
+        raw = HotspotDetail(summary=summary, stocks=stocks)
+
+        app = FastAPI()
+        app.include_router(screening_endpoint.router, prefix="/api/v1/screening")
+        app.dependency_overrides[screening_endpoint.get_config_dep] = lambda: config
+        with (
+            patch("src.services.screening_service._get_screening_status_snapshot", return_value=({}, True, {})),
+            patch("src.services.screening.us_industry_hotspot.build_us_industry_hotspot_detail", return_value=raw),
+        ):
+            response = TestClient(app).get("/api/v1/screening/hotspots/Materials?refresh=false")
+
+        self.assertEqual(response.status_code, 200)
+        payload = response.json()
+
+        self.assertEqual(payload["provider"], "us_gics")
+        self.assertFalse(payload.get("fallback_used", False))
+        self.assertEqual(payload["topic"], "Materials")
 
     def test_hotspots_refresh_uses_dsa_direct_rows_when_screening_rows_are_thin(self) -> None:
         config = self._config(enabled=True)
@@ -638,7 +822,7 @@ class ScreeningOpportunitiesApiTestCase(unittest.TestCase):
                 patch("src.services.screening_service.DsaEastMoneyHotspotProvider.hotspot_rows", return_value=[]),
                 patch("src.services.screening_service.screening_hotspot", new=SimpleNamespace(discover_hotspots=discover)),
             ):
-                response = TestClient(app).get("/api/v1/screening/hotspots?refresh=true&top=1")
+                response = TestClient(app).get("/api/v1/screening/hotspots?refresh=true&top=1&provider=akshare")
 
         self.assertEqual(response.status_code, 200)
         payload = response.json()

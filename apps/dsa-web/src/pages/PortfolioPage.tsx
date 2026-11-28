@@ -7,6 +7,7 @@ import { portfolioApi } from '../api/portfolio';
 import type { ParsedApiError } from '../api/error';
 import { getParsedApiError } from '../api/error';
 import { ApiErrorAlert, Card, Badge, ConfirmDialog, EmptyState, InlineAlert, StatusDot } from '../components/common';
+import { TradingPanel } from '../components/portfolio/TradingPanel';
 import { PortfolioSignalSummary } from '../components/decision-signals/DecisionSignalDisplay';
 import { useUiLanguage } from '../contexts/UiLanguageContext';
 import { formatUiText } from '../i18n/uiText';
@@ -640,6 +641,8 @@ const PortfolioPage: React.FC = () => {
     document.title = text.documentTitle;
   }, [text.documentTitle]);
 
+  const marketCurrencies = { cn: 'CNY', hk: 'HKD', us: 'USD', jp: 'JPY', kr: 'KRW', tw: 'TWD' };
+  const [workspace, setWorkspace] = useState<'portfolio' | 'trading'>('portfolio');
   const [accounts, setAccounts] = useState<PortfolioAccountItem[]>([]);
   const [selectedAccount, setSelectedAccount] = useState<AccountOption>('all');
   const [showCreateAccount, setShowCreateAccount] = useState(false);
@@ -649,8 +652,8 @@ const PortfolioPage: React.FC = () => {
   const [accountForm, setAccountForm] = useState({
     name: '',
     broker: 'Demo',
-    market: 'cn' as PortfolioAccountMarket,
-    baseCurrency: 'CNY',
+    market: 'us' as PortfolioAccountMarket,
+    baseCurrency: 'USD',
   });
   const [costMethod, setCostMethod] = useState<PortfolioCostMethod>('fifo');
   const [snapshot, setSnapshot] = useState<PortfolioSnapshotResponse | null>(null);
@@ -1292,7 +1295,7 @@ const PortfolioPage: React.FC = () => {
         name,
         broker: accountForm.broker.trim() || undefined,
         market: accountForm.market,
-        baseCurrency: accountForm.baseCurrency.trim() || 'CNY',
+        baseCurrency: accountForm.baseCurrency.trim() || marketCurrencies[accountForm.market],
       });
       await loadAccounts();
       setSelectedAccount(created.id);
@@ -1437,6 +1440,15 @@ const PortfolioPage: React.FC = () => {
 
   return (
     <div className="portfolio-page min-h-screen space-y-4 p-4 md:p-6">
+      <nav aria-label={language === 'zh' ? '持仓工作台' : 'Portfolio workspace'} className="flex flex-wrap gap-2">
+        <button type="button" aria-pressed={workspace === 'portfolio'}
+          className={workspace === 'portfolio' ? 'btn-primary' : 'btn-secondary'}
+          onClick={() => setWorkspace('portfolio')}>{language === 'zh' ? '持仓分析' : 'Portfolio'}</button>
+        <button type="button" aria-pressed={workspace === 'trading'}
+          className={workspace === 'trading' ? 'btn-primary' : 'btn-secondary'}
+          onClick={() => setWorkspace('trading')}>{language === 'zh' ? '模拟／实盘交易' : 'Paper / live trading'}</button>
+      </nav>
+      {workspace === 'trading' ? <TradingPanel /> : <>
       <section className="space-y-3">
         <div className="space-y-2">
           <h1 className="text-xl md:text-2xl font-semibold text-foreground">{text.title}</h1>
@@ -1575,26 +1587,33 @@ const PortfolioPage: React.FC = () => {
           <form className="mt-3 grid grid-cols-1 md:grid-cols-2 gap-2" onSubmit={handleCreateAccount}>
             <input
               className={`${PORTFOLIO_INPUT_CLASS} md:col-span-2`}
+              aria-label={language === 'zh' ? '账户名称' : 'Account name'}
               placeholder="账户名称（必填）"
               value={accountForm.name}
               onChange={(e) => setAccountForm((prev) => ({ ...prev, name: e.target.value }))}
             />
             <input
               className={PORTFOLIO_INPUT_CLASS}
+              aria-label={language === 'zh' ? '券商' : 'Broker'}
               placeholder="券商（可选，如 Demo/华泰）"
               value={accountForm.broker}
               onChange={(e) => setAccountForm((prev) => ({ ...prev, broker: e.target.value }))}
             />
             <input
               className={PORTFOLIO_INPUT_CLASS}
+              aria-label={language === 'zh' ? '基准币' : 'Base currency'}
               placeholder="基准币（如 CNY/USD/HKD）"
               value={accountForm.baseCurrency}
               onChange={(e) => setAccountForm((prev) => ({ ...prev, baseCurrency: e.target.value.toUpperCase() }))}
             />
             <select
               className={PORTFOLIO_SELECT_CLASS}
+              aria-label={language === 'zh' ? '账户市场' : 'Account market'}
               value={accountForm.market}
-              onChange={(e) => setAccountForm((prev) => ({ ...prev, market: e.target.value as PortfolioAccountMarket }))}
+              onChange={(e) => {
+                const market = e.target.value as PortfolioAccountMarket;
+                setAccountForm((prev) => ({ ...prev, market, baseCurrency: marketCurrencies[market] }));
+              }}
             >
               <option value="cn">市场：A 股（cn）</option>
               <option value="hk">市场：港股（hk）</option>
@@ -1610,6 +1629,7 @@ const PortfolioPage: React.FC = () => {
         </Card>
       ) : null}
 
+      {hasAccounts && <>
       {snapshotQualityMessage ? (
         <InlineAlert
           variant="warning"
@@ -1657,54 +1677,6 @@ const PortfolioPage: React.FC = () => {
               className="mt-3 rounded-xl px-3 py-2 text-xs shadow-none"
             />
           ) : null}
-        </Card>
-      </section>
-
-      <section>
-        <Card padding="md">
-          <div className="mb-4 flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between">
-            <div className="flex items-center gap-2">
-              <ShieldCheck className="h-4 w-4 text-cyan" />
-              <h2 className="text-sm font-semibold text-foreground">{riskDashboardText.title}</h2>
-            </div>
-            <div className="flex flex-wrap items-center gap-2 text-xs text-secondary">
-              <span>{riskDashboardText.positions}: {positionCount}</span>
-              <span>{text.totalMarketValue}: {formatMoney(exposureTotal, snapshot?.currency || 'CNY')}</span>
-            </div>
-          </div>
-          <div className="grid gap-4 xl:grid-cols-[minmax(0,1.25fr)_minmax(0,0.75fr)]">
-            <div className="min-w-0">
-              <div className="mb-2 flex items-center gap-2 text-xs font-semibold text-secondary">
-                <AlertTriangle className="h-3.5 w-3.5 text-warning" />
-                {riskDashboardText.riskFlags}
-              </div>
-              <div className="grid gap-2 md:grid-cols-2 xl:grid-cols-3">
-                {portfolioRiskFlags.map((flag) => (
-                  <PortfolioRiskFlagCard key={flag.key} flag={flag} text={riskDashboardText} />
-                ))}
-              </div>
-            </div>
-            <div className="grid min-w-0 gap-3 md:grid-cols-2 xl:grid-cols-1">
-              <div className="mb-[-0.25rem] hidden items-center gap-2 text-xs font-semibold text-secondary xl:flex">
-                <Layers3 className="h-3.5 w-3.5 text-cyan" />
-                {riskDashboardText.marketExposure} / {riskDashboardText.currencyExposure}
-              </div>
-              <PortfolioExposureList
-                title={riskDashboardText.marketExposure}
-                rows={marketExposureRows}
-                currency={snapshot?.currency || 'CNY'}
-                emptyLabel={exposureEmptyLabel}
-                positionLabel={riskDashboardText.positions}
-              />
-              <PortfolioExposureList
-                title={riskDashboardText.currencyExposure}
-                rows={currencyExposureRows}
-                currency={snapshot?.currency || 'CNY'}
-                emptyLabel={exposureEmptyLabel}
-                positionLabel={riskDashboardText.positions}
-              />
-            </div>
-          </div>
         </Card>
       </section>
 
@@ -1899,6 +1871,54 @@ const PortfolioPage: React.FC = () => {
                 )}
               </>
             )}
+          </div>
+        </Card>
+      </section>
+
+      <section>
+        <Card padding="md">
+          <div className="mb-4 flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between">
+            <div className="flex items-center gap-2">
+              <ShieldCheck className="h-4 w-4 text-cyan" />
+              <h2 className="text-sm font-semibold text-foreground">{riskDashboardText.title}</h2>
+            </div>
+            <div className="flex flex-wrap items-center gap-2 text-xs text-secondary">
+              <span>{riskDashboardText.positions}: {positionCount}</span>
+              <span>{text.totalMarketValue}: {formatMoney(exposureTotal, snapshot?.currency || 'CNY')}</span>
+            </div>
+          </div>
+          <div className="grid gap-4 xl:grid-cols-[minmax(0,1.25fr)_minmax(0,0.75fr)]">
+            <div className="min-w-0">
+              <div className="mb-2 flex items-center gap-2 text-xs font-semibold text-secondary">
+                <AlertTriangle className="h-3.5 w-3.5 text-warning" />
+                {riskDashboardText.riskFlags}
+              </div>
+              <div className="grid gap-2 md:grid-cols-2 xl:grid-cols-3">
+                {portfolioRiskFlags.map((flag) => (
+                  <PortfolioRiskFlagCard key={flag.key} flag={flag} text={riskDashboardText} />
+                ))}
+              </div>
+            </div>
+            <div className="grid min-w-0 gap-3 md:grid-cols-2 xl:grid-cols-1">
+              <div className="mb-[-0.25rem] hidden items-center gap-2 text-xs font-semibold text-secondary xl:flex">
+                <Layers3 className="h-3.5 w-3.5 text-cyan" />
+                {riskDashboardText.marketExposure} / {riskDashboardText.currencyExposure}
+              </div>
+              <PortfolioExposureList
+                title={riskDashboardText.marketExposure}
+                rows={marketExposureRows}
+                currency={snapshot?.currency || 'CNY'}
+                emptyLabel={exposureEmptyLabel}
+                positionLabel={riskDashboardText.positions}
+              />
+              <PortfolioExposureList
+                title={riskDashboardText.currencyExposure}
+                rows={currencyExposureRows}
+                currency={snapshot?.currency || 'CNY'}
+                emptyLabel={exposureEmptyLabel}
+                positionLabel={riskDashboardText.positions}
+              />
+            </div>
           </div>
         </Card>
       </section>
@@ -2175,6 +2195,8 @@ const PortfolioPage: React.FC = () => {
           </div>
         </Card>
       </section>
+      </>}
+      </>}
       <ConfirmDialog
         isOpen={Boolean(pendingDelete)}
         title="删除错误流水"

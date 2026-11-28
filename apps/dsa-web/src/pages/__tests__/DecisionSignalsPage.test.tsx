@@ -1076,7 +1076,7 @@ describe('DecisionSignalsPage', () => {
         limit: 5,
       });
     });
-    expect(screen.getByText('当前查看：600519 / 贵州茅台 / cn')).toBeInTheDocument();
+    expect(screen.getByText('当前查看：600519 / 贵州茅台 / A 股')).toBeInTheDocument();
     expect(screen.getByLabelText('当前股票')).toHaveValue('600519');
   });
 
@@ -1092,7 +1092,7 @@ describe('DecisionSignalsPage', () => {
         limit: 5,
       });
     });
-    expect(screen.getByText('当前查看：600519 / cn')).toBeInTheDocument();
+    expect(screen.getByText('当前查看：600519 / A 股')).toBeInTheDocument();
   });
 
   it('preserves the applied stock context metadata when the unchanged draft is submitted again', async () => {
@@ -1152,7 +1152,7 @@ describe('DecisionSignalsPage', () => {
     const { unmount } = renderPage();
 
     expect(await screen.findByText('热门候选')).toBeInTheDocument();
-    expect(screen.getByRole('button', { name: /AAPL.*Apple.*us/ })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: /AAPL.*Apple.*美股/ })).toBeInTheDocument();
     expect(decisionSignalsApi.getLatest).not.toHaveBeenCalled();
 
     unmount();
@@ -1164,7 +1164,7 @@ describe('DecisionSignalsPage', () => {
     renderPage();
 
     expect(await screen.findByText('热门候选')).toBeInTheDocument();
-    expect(screen.getByRole('button', { name: /AAPL.*Apple.*us/ })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: /AAPL.*Apple.*美股/ })).toBeInTheDocument();
   });
 
   it('renders no candidate fallback without crashing when history and stock index are unavailable', async () => {
@@ -1320,7 +1320,7 @@ describe('DecisionSignalsPage', () => {
     await screen.findByText('贵州茅台');
 
     const getHistoryCandidateButton = () => screen.getAllByRole('button').find((button) => (
-      button.textContent?.includes('600519') && button.textContent.includes('/ cn')
+      button.textContent?.includes('600519') && button.textContent.includes('/ A 股')
     ));
     fireEvent.click(await waitFor(() => {
       const button = getHistoryCandidateButton();
@@ -1356,7 +1356,7 @@ describe('DecisionSignalsPage', () => {
 
     const historyCandidateButton = await waitFor(() => {
       const button = screen.getAllByRole('button').find((candidateButton) => (
-        candidateButton.textContent?.includes('600519') && candidateButton.textContent.includes('/ cn')
+        candidateButton.textContent?.includes('600519') && candidateButton.textContent.includes('/ A 股')
       ));
       expect(button).toBeTruthy();
       return button as HTMLButtonElement;

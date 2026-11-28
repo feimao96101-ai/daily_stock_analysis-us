@@ -19,6 +19,14 @@ const baseSummary = {
 };
 
 describe('ReportOverview', () => {
+  it('uses the structured action shown in history when legacy advice differs', () => {
+    render(<ReportOverview meta={baseMeta} summary={{ ...baseSummary, action: 'reduce' }} />);
+
+    expect(screen.getByText('减仓')).toBeInTheDocument();
+    expect(screen.queryByText(baseSummary.operationAdvice)).not.toBeInTheDocument();
+    expect(screen.getByText('AI 个股综合评分')).toBeInTheDocument();
+  });
+
   it('renders final market phase and partial-bar labels from report metadata', () => {
     render(
       <ReportOverview

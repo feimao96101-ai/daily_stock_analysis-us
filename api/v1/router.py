@@ -25,6 +25,8 @@ from api.v1.endpoints import (
     history,
     intelligence,
     portfolio,
+    quant,
+    manual_trading,
     stocks,
     system_config,
     usage,
@@ -128,3 +130,6 @@ router.include_router(
     health.router,
     tags=["Health"]
 )
+
+router.include_router(manual_trading.router, prefix="/manual-trading", tags=["Manual trading"])
+router.include_router(quant.router, prefix="/quant", tags=["Quant"])

@@ -78,7 +78,7 @@ test.describe('web smoke', () => {
   test('home page shows analysis entry and history panel after login', async ({ page }, testInfo) => {
     await login(page);
 
-    const stockInput = page.getByPlaceholder('输入股票代码或名称，如 600519、贵州茅台、AAPL');
+    const stockInput = page.getByPlaceholder(/输入股票代码或名称/);
     await expect(stockInput).toBeVisible({ timeout: 10_000 });
     await expect(page.getByRole('link', { name: '首页' })).toBeVisible();
     await expect(page.getByRole('link', { name: '问股' })).toBeVisible();
@@ -103,7 +103,7 @@ test.describe('web smoke', () => {
     await expect(page.getByTestId('chat-session-list-scroll')).toBeVisible();
     await expect(page.getByTestId('chat-message-scroll')).toBeVisible();
 
-    const input = page.getByPlaceholder(/分析 600519/);
+    const input = page.getByPlaceholder(/现在适合买入吗/);
     await expect(input).toBeVisible({ timeout: 5000 });
     await expect(page.getByText('策略', { exact: true })).toBeVisible();
 
@@ -121,7 +121,7 @@ test.describe('web smoke', () => {
     await page.waitForLoadState('domcontentloaded');
 
     const sendButton = page.getByRole('button', { name: '发送' });
-    const composer = page.getByPlaceholder(/分析 600519/);
+    const composer = page.getByPlaceholder(/现在适合买入吗/);
 
     await expect(page.getByTestId('chat-workspace')).toBeVisible({ timeout: 10_000 });
     await expect(sendButton).toBeVisible({ timeout: 10_000 });

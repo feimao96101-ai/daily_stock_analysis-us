@@ -2945,7 +2945,9 @@ class DatabaseManager(metaclass=_DatabaseManagerMeta):
             "daily_enriched": row.daily_enriched,
             "source_errors": cls._screening_json_list(row.source_errors_json),
             "warnings": cls._screening_json_list(row.warnings_json),
-            "created_at": row.created_at.isoformat() if row.created_at else None,
+            "created_at": (
+                row.created_at.replace(tzinfo=timezone.utc).isoformat() if row.created_at else None
+            ),
         }
         if include_result:
             try:

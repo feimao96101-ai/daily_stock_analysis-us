@@ -1,0 +1,43 @@
+# [美股定制] 美股大盘低波：市值 > 1000 亿美元、20 日波动低、站上 MA20。偏防守。未经回测。
+name: us_large_cap_low_vol
+display_name: 美股大盘低波
+description: 超大市值、近期波动低且站稳 MA20 的防守型候选
+version: "1.0"
+category: defensive
+tags: [low_volatility, large_cap, daily_k, us]
+analysis_skills: [bull_trend]
+style:
+  risk_profile: conservative
+  holding_period: position
+  execution_style: defensive
+  market_regime: [range_bound, risk_off]
+  capital_profile: high_liquidity
+  ui_badge: 低波
+
+screening:
+  enabled: true
+  market_scope: [us]
+  hard_filters:
+    exclude_st: false
+    price_min: 10
+    amount_min: 200000000
+    market_cap_min: 100000000000
+    change_pct_min: -2.5
+    change_pct_max: 2.5
+    require_price_above_ma20: true
+    volatility_20d_pct_max: 30.0
+  tech_weight: 0.3
+  factor_weights:
+    stability: 0.40
+    size: 0.20
+    liquidity: 0.20
+    momentum: 0.15
+    reversal: 0.05
+  scoring_profile:
+    momentum_chase_start_pct: 2.5
+    momentum_chase_penalty_slope: 18.0
+    stability_hot_change_pct: 3.0
+  risk_profile:
+    chase_change_pct: 3.0
+    abnormal_volume_ratio: 3.5
+  max_output: 5

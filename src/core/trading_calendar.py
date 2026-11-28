@@ -211,6 +211,18 @@ def get_next_trading_date(market: str, check_date: date) -> Optional[date]:
         return None
 
 
+def get_trading_session_close(market: str, session_date: date) -> Optional[datetime]:
+    """Return the exchange close for the given trading session, including early closes."""
+    if market not in MARKET_TIMEZONE:
+        return None
+    local_date = datetime.combine(session_date, datetime.min.time(), tzinfo=ZoneInfo(MARKET_TIMEZONE[market]))
+    try:
+        return _session_open_close_for_today(market, local_date)[1]
+    except Exception as exc:
+        logger.warning("Trading session close unavailable: %s", type(exc).__name__)
+        return None
+
+
 def get_market_now(
     market: Optional[str], current_time: Optional[datetime] = None
 ) -> datetime:

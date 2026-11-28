@@ -268,7 +268,7 @@ describe('screeningApi', () => {
     const result = await screeningApi.getHotspotDetail({ topic: '玻璃基板', includeSearch: true });
 
     expect(get).toHaveBeenCalledWith('/api/v1/screening/hotspots/%E7%8E%BB%E7%92%83%E5%9F%BA%E6%9D%BF', {
-      params: { provider: 'akshare', refresh: false, include_search: true },
+      params: { provider: 'us_gics', refresh: false, include_search: true },
       timeout: 300000,
     });
     expect(result.newsSearchRequested).toBe(true);

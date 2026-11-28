@@ -767,8 +767,10 @@ class LLMToolAdapter:
                 continue
 
         suffix = " (rate-limit encountered during fallback)" if hit_rate_limit else ""
-        error_msg = f"All LLM models failed{suffix}. Last error: {last_error}"
-        logger.error(error_msg)
+        error_msg = f"All LLM models failed{suffix}."
+        if isinstance(last_error, _resolve_litellm_exception("ContextWindowExceededError")):
+            error_msg += " The model context window exceeded its limit."
+        logger.error("Agent LLM fallback exhausted. Error type: %s", type(last_error).__name__)
         return LLMResponse(content=error_msg, provider="error")
 
     @staticmethod
@@ -934,6 +936,7 @@ class LLMToolAdapter:
     ) -> List[Dict[str, Any]]:
         """Convert internal message format to OpenAI-compatible format for litellm."""
         openai_messages: List[Dict[str, Any]] = []
+        pending_tool_ids = set()
         target_provider = self._trace_provider_for_target(target_model)
         for msg in messages:
             trace_matches_target = _message_trace_matches_target(
@@ -943,10 +946,16 @@ class LLMToolAdapter:
             )
             if not trace_matches_target:
                 continue
+            if msg["role"] != "tool":
+                pending_tool_ids.clear()
             if msg["role"] == "tool":
+                tool_call_id = msg.get("tool_call_id")
+                if tool_call_id not in pending_tool_ids:
+                    continue
+                pending_tool_ids.remove(tool_call_id)
                 openai_messages.append({
                     "role": "tool",
-                    "tool_call_id": msg.get("tool_call_id", ""),
+                    "tool_call_id": tool_call_id,
                     "content": msg["content"] if isinstance(msg["content"], str) else self._nan_safe_dumps(msg["content"]),
                 })
             elif msg["role"] == "assistant" and msg.get("tool_calls"):
@@ -967,6 +976,7 @@ class LLMToolAdapter:
                     if provider_specific_fields:
                         tc_dict["provider_specific_fields"] = provider_specific_fields
                     openai_tc.append(tc_dict)
+                    pending_tool_ids.add(tc_dict["id"])
                 content = (
                     msg.get("provider_blocks")
                     if msg.get("provider_blocks")

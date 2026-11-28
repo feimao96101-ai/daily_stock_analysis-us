@@ -5,7 +5,7 @@
 
 import hashlib
 import logging
-from dataclasses import asdict, fields
+from dataclasses import asdict, fields, replace
 from pathlib import Path
 
 import yaml
@@ -34,6 +34,7 @@ _SCREENING_KEYS = {
     "enabled",
     "market_scope",
     "hard_filters",
+    "market_overrides",
     "tech_weight",
     "factor_weights",
     "scoring_profile",
@@ -44,7 +45,18 @@ _SCREENING_KEYS = {
     "ranking_hints",
     "max_output",
 }
+_SCREENING_OVERRIDE_KEYS = {
+    "hard_filters",
+    "tech_weight",
+    "factor_weights",
+    "scoring_profile",
+    "risk_profile",
+    "portfolio_profile",
+    "ranking_hints",
+    "max_output",
+}
 _HARD_FILTER_KEYS = set(HardFilterConfig.__dataclass_fields__.keys())
+_SUPPORTED_SCREENING_MARKETS = {"cn", "us"}
 _SCORING_PROFILE_KEYS = {
     "momentum_base",
     "momentum_intraday_slope",
@@ -207,11 +219,16 @@ def load_strategy(filepath: Path) -> Strategy:
     _raise_unknown_keys(hf_data, _HARD_FILTER_KEYS, f"hard_filters section of {filepath.name}")
 
     hard_filters = HardFilterConfig(**hf_data)
+    market_scope = [str(market).strip().lower() for market in screening_data.get("market_scope", ["cn"])]
+    market_overrides = _parse_market_overrides(
+        screening_data.get("market_overrides", {}), market_scope, filepath
+    )
 
     screening = ScreeningConfig(
         enabled=screening_data.get("enabled", False),
-        market_scope=screening_data.get("market_scope", ["cn"]),
+        market_scope=market_scope,
         hard_filters=hard_filters,
+        market_overrides=market_overrides,
         tech_weight=screening_data.get("tech_weight", 0.35),
         factor_weights=screening_data.get("factor_weights", {}),
         scoring_profile=_optional_mapping(
@@ -270,6 +287,83 @@ def load_all_strategies(strategies_dir: Path) -> dict[str, Strategy]:
     return dict(strategies)
 
 
+def resolve_market_screening(config: ScreeningConfig, market: str) -> ScreeningConfig:
+    """Return the screening config with the override block for ``market`` applied.
+
+    Overrides replace the base values for the keys they define. Set a hard
+    filter to null to drop it for that market (e.g. the A-share ST rule has no
+    US equivalent).
+    """
+    market = str(market or "").strip().lower()
+    override = (config.market_overrides or {}).get(market)
+    if not override:
+        return config
+
+    resolved = replace(config)
+    hard_overrides = override.get("hard_filters")
+    if hard_overrides:
+        resolved.hard_filters = replace(config.hard_filters, **hard_overrides)
+
+    for key in ("scoring_profile", "risk_profile", "portfolio_profile"):
+        section = override.get(key)
+        if section:
+            merged = dict(getattr(config, key) or {})
+            merged.update(section)
+            setattr(resolved, key, merged)
+
+    if override.get("factor_weights"):
+        merged_weights = dict(config.factor_weights or {})
+        merged_weights.update(override["factor_weights"])
+        resolved.factor_weights = merged_weights
+
+    if "tech_weight" in override:
+        resolved.tech_weight = float(override["tech_weight"])
+    if "max_output" in override:
+        resolved.max_output = int(override["max_output"])
+    if override.get("ranking_hints"):
+        resolved.ranking_hints = str(override["ranking_hints"])
+
+    return resolved
+
+
+def _parse_market_overrides(raw: object, market_scope: list[str], filepath: Path) -> dict[str, dict]:
+    if raw in (None, {}):
+        return {}
+    if not isinstance(raw, dict):
+        raise ValueError(f"Invalid market_overrides section in strategy file: {filepath}")
+
+    overrides: dict[str, dict] = {}
+    for market, override in raw.items():
+        market = str(market).strip().lower()
+        if market not in _SUPPORTED_SCREENING_MARKETS:
+            raise ValueError(
+                f"Unsupported market 'market_overrides.{market}' in {filepath.name}. "
+                f"Supported: {', '.join(sorted(_SUPPORTED_SCREENING_MARKETS))}"
+            )
+        if market not in market_scope:
+            raise ValueError(
+                f"market_overrides defines '{market}' in {filepath.name} but "
+                f"market_scope is {market_scope}"
+            )
+        if not isinstance(override, dict):
+            raise ValueError(f"Invalid market_overrides.{market} in strategy file: {filepath}")
+        _raise_unknown_keys(
+            override,
+            _SCREENING_OVERRIDE_KEYS,
+            f"market_overrides.{market} of {filepath.name}",
+        )
+        hard_data = override.get("hard_filters", {})
+        if not isinstance(hard_data, dict):
+            raise ValueError(f"Invalid market_overrides.{market}.hard_filters in strategy file: {filepath}")
+        _raise_unknown_keys(
+            hard_data,
+            _HARD_FILTER_KEYS,
+            f"market_overrides.{market}.hard_filters of {filepath.name}",
+        )
+        overrides[market] = dict(override)
+    return overrides
+
+
 def _strategy_dir_signature(strategies_dir: Path) -> tuple[tuple[str, int, int, str], ...]:
     if not strategies_dir.is_dir():
         return ()
@@ -295,7 +389,8 @@ def list_strategies(strategies_dir: Path | None = None) -> list[StrategyInfo]:
     strategies = load_all_strategies(strategies_dir)
     infos: list[StrategyInfo] = []
     for s in strategies.values():
-        daily_required = requires_daily_features(s.screening.hard_filters)
+        configs = _market_screening_variants(s.screening)
+        daily_required = any(requires_daily_features(cfg.hard_filters) for cfg in configs)
         infos.append(StrategyInfo(
             name=s.name,
             display_name=s.display_name,
@@ -304,17 +399,41 @@ def list_strategies(strategies_dir: Path | None = None) -> list[StrategyInfo]:
             category=s.category,
             tags=s.tags,
             analysis_skills=s.analysis_skills,
-            market_scope=s.screening.market_scope,
+            market_scope=list(s.screening.market_scope),
             requires_daily_features=daily_required,
             data_requirements=_strategy_data_requirements(s, daily_required=daily_required),
-            required_snapshot_fields=_required_snapshot_fields(s.screening.hard_filters),
-            required_daily_fields=_required_daily_fields(s.screening.hard_filters),
-            active_filters=_active_hard_filters(s.screening.hard_filters),
+            required_snapshot_fields=_union_field_names(
+                _required_snapshot_fields(cfg.hard_filters) for cfg in configs
+            ),
+            required_daily_fields=_union_field_names(
+                _required_daily_fields(cfg.hard_filters) for cfg in configs
+            ),
+            active_filters=_union_field_names(
+                _active_hard_filters(cfg.hard_filters) for cfg in configs
+            ),
             factor_weights={key: float(value) for key, value in s.screening.factor_weights.items()},
             profile_keys=_strategy_profile_keys(s.screening),
             style=_style_to_dict(s.style),
+            max_output=s.screening.max_output,
         ))
     return infos
+
+
+def _market_screening_variants(screening: ScreeningConfig) -> list[ScreeningConfig]:
+    """Effective screening config for every supported market of a strategy."""
+    markets = [market for market in screening.market_scope if market in _SUPPORTED_SCREENING_MARKETS]
+    if not markets:
+        markets = ["cn"]
+    return [resolve_market_screening(screening, market) for market in markets]
+
+
+def _union_field_names(groups) -> list[str]:
+    seen: list[str] = []
+    for group in groups:
+        for name in group:
+            if name not in seen:
+                seen.append(name)
+    return seen
 
 
 def strategy_facets(strategies_dir: Path | None = None) -> dict[str, object]:

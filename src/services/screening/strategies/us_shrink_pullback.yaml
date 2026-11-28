@@ -1,0 +1,48 @@
+# [美股定制] 美股缩量回踩：由 A 股版 shrink_pullback 改写，去掉换手率/PE 等美股不适用条件。未经回测。
+name: us_shrink_pullback
+display_name: 美股缩量回踩
+description: 上升趋势中缩量回调到 MA20 附近的延续型候选
+version: "1.0"
+category: trend
+tags: [trend, pullback, daily_k, us]
+analysis_skills: [shrink_pullback]
+style:
+  risk_profile: balanced
+  holding_period: swing
+  execution_style: pullback_continuation
+  market_regime: [risk_on, trend]
+  capital_profile: high_liquidity
+  ui_badge: 回踩
+
+screening:
+  enabled: true
+  market_scope: [us]
+  hard_filters:
+    exclude_st: false
+    price_min: 10
+    amount_min: 50000000
+    require_ma_bullish: true
+    require_price_above_ma20: true
+    signal_score_min: 65
+    volume_ratio_20d_max: 1.2
+    pullback_to_ma20_pct_min: -2.0
+    pullback_to_ma20_pct_max: 6.0
+    volatility_20d_pct_max: 50.0
+    max_drawdown_20d_pct_min: -12.0
+  tech_weight: 0.5
+  factor_weights:
+    momentum: 0.35
+    stability: 0.25
+    activity: 0.20
+    liquidity: 0.15
+    reversal: 0.05
+  scoring_profile:
+    momentum_chase_start_pct: 4.0
+    momentum_chase_penalty_slope: 14.0
+    activity_ideal_volume_ratio: 0.9
+    stability_hot_change_pct: 4.5
+  risk_profile:
+    chase_change_pct: 5.0
+    abnormal_volume_ratio: 4.0
+    weak_signal_score: 60.0
+  max_output: 5

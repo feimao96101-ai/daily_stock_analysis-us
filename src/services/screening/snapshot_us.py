@@ -11,16 +11,47 @@ configuration path, so ``market="hk"`` is rejected at the pipeline level
 rather than silently screening the US pool.
 """
 
+import json
 import logging
 import os
 from concurrent.futures import ThreadPoolExecutor, as_completed
+from pathlib import Path
 import pandas as pd
 
-from src.core.trading_calendar import MARKET_TIMEZONE
+from src.core.trading_calendar import MARKET_TIMEZONE, get_effective_trading_date
 
 logger = logging.getLogger(__name__)
 
 _SP500_WIKI_URL = "https://en.wikipedia.org/wiki/List_of_S%26P_500_companies"
+
+_SP500_SECTORS_FILE = Path(__file__).resolve().parents[3] / "data" / "screening" / "sp500_sectors.json"
+_SP500_TICKERS_FILE_GLOB = "data/sp500-tickers-*.txt"
+
+
+def _local_sp500_tickers() -> list[str]:
+    """Read the locally cached S&P 500 universe (project-internal static file).
+
+    Sources, in order:
+        data/screening/sp500_sectors.json — ticker→GICS sector static map (preferred)
+        data/sp500-tickers-*.txt       — legacy single-line ticker list
+    """
+    if _SP500_SECTORS_FILE.exists():
+        try:
+            data = json.loads(_SP500_SECTORS_FILE.read_text())
+            mapping = data.get("mapping")
+            if isinstance(mapping, dict) and mapping:
+                return sorted(mapping.keys())
+        except Exception as e:  # noqa: BLE001
+            logger.debug("Local S&P 500 sectors file unreadable: %s", e)
+    repo_root = Path(__file__).resolve().parents[3]
+    for legacy in sorted(repo_root.glob("data/sp500-tickers-*.txt")):
+        try:
+            raw = legacy.read_text().strip()
+            if raw:
+                return sorted({t.strip() for t in raw.replace("\n", ",").split(",") if t.strip()})
+        except Exception as e:  # noqa: BLE001
+            logger.debug("Legacy S&P 500 ticker file unreadable: %s", e)
+    return []
 
 _DEFAULT_US_UNIVERSE = [
     "AAPL", "MSFT", "NVDA", "AMZN", "GOOGL", "META", "TSLA", "BRK-B",
@@ -67,7 +98,17 @@ def fetch_us_universe(source: str = "auto") -> list[str]:
 
 
 def _fetch_sp500_tickers() -> list[str]:
-    tables = pd.read_html(_SP500_WIKI_URL)
+    local = _local_sp500_tickers()
+    if local:
+        logger.info("US universe from local S&P 500 cache: %d tickers", len(local))
+        return local
+    try:
+        import requests
+        resp = requests.get(_SP500_WIKI_URL, headers={"User-Agent": "Mozilla/5.0 (compatible; DSA/1.0)"}, timeout=30)
+        resp.raise_for_status()
+        tables = pd.read_html(resp.text)
+    except Exception:
+        tables = pd.read_html(_SP500_WIKI_URL)
     for tbl in tables:
         if "Symbol" in tbl.columns:
             return sorted(tbl["Symbol"].dropna().str.strip().str.replace(".", "-", regex=False).tolist())
@@ -94,7 +135,8 @@ def fetch_us_snapshot(
 
     logger.info("Fetching US snapshot for %d tickers", len(tickers))
 
-    hist_end = pd.Timestamp.now().normalize()
+    expected_date = get_effective_trading_date("us")
+    hist_end = pd.Timestamp(expected_date) + pd.Timedelta(days=1)
     hist_start = hist_end - pd.Timedelta(days=30)
     data = yf.download(
         tickers,
@@ -142,6 +184,7 @@ def fetch_us_snapshot(
 
             return {
                 "code": ticker,
+                "trading_date": pd.Timestamp(hist.index[-1]).date().isoformat(),
                 "name": ticker,
                 "price": price,
                 "change_pct": round(change_pct, 2),
@@ -181,9 +224,21 @@ def fetch_us_snapshot(
     df = df.dropna(subset=["price"])
     df = df[df["price"] > 0]
 
+    if df.empty:
+        raise RuntimeError("yfinance returned no positive prices")
+    trading_date = df["trading_date"].max()
+    older_count = int((df["trading_date"] != trading_date).sum())
+    df = df.loc[df["trading_date"] == trading_date].copy()
     _enrich_info_fields(df)
 
+    source_errors = []
+    if older_count:
+        source_errors.append(f"{older_count} symbol(s) excluded for using an older daily bar")
+    if trading_date != expected_date.isoformat():
+        source_errors.append(f"Latest daily bar {trading_date} differs from expected {expected_date}")
     df.attrs["snapshot_source"] = "yfinance"
+    df.attrs["snapshot_trading_date"] = trading_date
+    df.attrs["source_errors"] = source_errors
     logger.info("US snapshot: %d rows from yfinance", len(df))
     return df
 

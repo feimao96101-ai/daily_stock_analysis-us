@@ -129,7 +129,7 @@ describe('StockScreeningPage', () => {
     getStrategies.mockResolvedValue(mockStrategiesResponse);
     getHotspotDetail.mockResolvedValue({
       enabled: true,
-      provider: 'akshare',
+      provider: 'us_gics',
       topic: 'AI算力',
       name: 'AI算力',
       canonicalTopic: '算力',
@@ -152,7 +152,7 @@ describe('StockScreeningPage', () => {
       }],
       stockCount: 1,
     });
-    getHotspots.mockResolvedValue({ enabled: true, provider: 'akshare', hotspots: [], hotspotCount: 0 });
+    getHotspots.mockResolvedValue({ enabled: true, provider: 'us_gics', hotspots: [], hotspotCount: 0 });
     getHistory.mockResolvedValue({ runs: [] });
     getRun.mockRejectedValue(Object.assign(new Error('run not found'), {
       parsedError: {
@@ -285,7 +285,7 @@ describe('StockScreeningPage', () => {
     getHotspots
       .mockResolvedValueOnce({
         enabled: true,
-        provider: 'akshare',
+        provider: 'us_gics',
         providerUsed: 'akshare',
         hotspots: [],
         hotspotCount: 0,
@@ -294,7 +294,7 @@ describe('StockScreeningPage', () => {
       })
       .mockResolvedValueOnce({
         enabled: true,
-        provider: 'akshare',
+        provider: 'us_gics',
         providerUsed: 'akshare',
         hotspots: [
           {
@@ -315,14 +315,14 @@ describe('StockScreeningPage', () => {
     render(<StockScreeningPage />);
 
     expect(await screen.findByText('选股已开启')).toBeInTheDocument();
-    await waitFor(() => expect(getHotspots).toHaveBeenCalledWith({ provider: 'akshare', top: 12, refresh: false }));
+    await waitFor(() => expect(getHotspots).toHaveBeenCalledWith({ top: 11, refresh: false }));
     expect(getHotspotDetail).not.toHaveBeenCalled();
     fireEvent.click(screen.getByRole('button', { name: /展开热点题材/ }));
     fireEvent.click(screen.getByRole('button', { name: /刷新热点题材/ }));
 
-    await waitFor(() => expect(getHotspots).toHaveBeenCalledWith({ provider: 'akshare', top: 12, refresh: true }));
+    await waitFor(() => expect(getHotspots).toHaveBeenCalledWith({ top: 11, refresh: true }));
     fireEvent.click(await screen.findByRole('button', { name: /AI算力/ }));
-    await waitFor(() => expect(getHotspotDetail).toHaveBeenCalledWith({ topic: 'AI算力', provider: 'akshare', refresh: false }));
+    await waitFor(() => expect(getHotspotDetail).toHaveBeenCalledWith({ topic: 'AI算力', refresh: false }));
     await waitFor(() => expect(screen.getAllByText('AI算力').length).toBeGreaterThan(0));
     expect(screen.getByText('强势领先')).toBeInTheDocument();
     expect(screen.getAllByText(/中际旭创、工业富联/).length).toBeGreaterThan(0);
@@ -355,14 +355,14 @@ describe('StockScreeningPage', () => {
     getScreeningStatus.mockResolvedValueOnce({ enabled: true, available: true });
     getHotspots.mockResolvedValueOnce({
       enabled: true,
-      provider: 'akshare',
+      provider: 'us_gics',
       hotspots: [{ topic: 'AI算力', name: 'AI算力', heatScore: 88 }],
       hotspotCount: 1,
     });
     getHotspotDetail
       .mockResolvedValueOnce({
         enabled: true,
-        provider: 'akshare',
+        provider: 'us_gics',
         topic: 'AI算力',
         route: [{ title: '盘中发酵', description: '概念股活跃。' }],
         stocks: [],
@@ -370,7 +370,7 @@ describe('StockScreeningPage', () => {
       })
       .mockResolvedValueOnce({
         enabled: true,
-        provider: 'akshare',
+        provider: 'us_gics',
         topic: 'AI算力',
         newsSearchRequested: true,
         newsSearchStatus: 'available',
@@ -395,7 +395,6 @@ describe('StockScreeningPage', () => {
 
     await waitFor(() => expect(getHotspotDetail).toHaveBeenLastCalledWith({
       topic: 'AI算力',
-      provider: 'akshare',
       refresh: false,
       includeSearch: true,
     }));
@@ -404,7 +403,7 @@ describe('StockScreeningPage', () => {
 
     getHotspotDetail.mockResolvedValueOnce({
       enabled: true,
-      provider: 'akshare',
+      provider: 'us_gics',
       topic: 'AI算力',
       newsSearchRequested: true,
       newsSearchStatus: 'unavailable',
@@ -420,7 +419,7 @@ describe('StockScreeningPage', () => {
 
     getHotspotDetail.mockResolvedValueOnce({
       enabled: true,
-      provider: 'akshare',
+      provider: 'us_gics',
       topic: 'AI算力',
       newsSearchRequested: true,
       newsSearchStatus: 'no_results',
@@ -446,7 +445,7 @@ describe('StockScreeningPage', () => {
     getScreeningStatus.mockResolvedValueOnce({ enabled: true, available: true });
     getHotspots.mockResolvedValueOnce({
       enabled: true,
-      provider: 'akshare',
+      provider: 'us_gics',
       providerUsed: 'DsaEastMoneyHotspotProvider',
       hotspots: [{
         topic: '文字媒体',
@@ -459,7 +458,7 @@ describe('StockScreeningPage', () => {
     });
     getHotspotDetail.mockResolvedValueOnce({
       enabled: true,
-      provider: 'akshare',
+      provider: 'us_gics',
       topic: '文字媒体',
       name: '文字媒体',
       summary: '文字媒体 当前热点详情，热度 100.0，阶段 初次异动，核心股 中文在线，质量状态 available。',
@@ -511,7 +510,7 @@ describe('StockScreeningPage', () => {
     getScreeningStatus.mockResolvedValueOnce({ enabled: true, available: true });
     getHotspots.mockResolvedValueOnce({
       enabled: true,
-      provider: 'akshare',
+      provider: 'us_gics',
       hotspots: [{
         topic: '机器人',
         name: '机器人',
@@ -539,7 +538,7 @@ describe('StockScreeningPage', () => {
     act(() => {
       detailRequest.resolve({
         enabled: true,
-        provider: 'akshare',
+        provider: 'us_gics',
         topic: '机器人',
         name: '机器人',
         summary: '机器人详情已更新。',
@@ -559,7 +558,7 @@ describe('StockScreeningPage', () => {
     });
     getHotspots.mockResolvedValueOnce({
       enabled: true,
-      provider: 'akshare',
+      provider: 'us_gics',
       providerUsed: 'akshare',
       hotspots: [],
       hotspotCount: 0,
@@ -582,7 +581,7 @@ describe('StockScreeningPage', () => {
     });
     getHotspots.mockResolvedValueOnce({
       enabled: true,
-      provider: 'akshare',
+      provider: 'us_gics',
       providerUsed: 'DsaEastMoneyHotspotProvider',
       hotspots: [],
       hotspotCount: 0,
@@ -605,14 +604,14 @@ describe('StockScreeningPage', () => {
     });
     getHotspots.mockResolvedValueOnce({
       enabled: true,
-      provider: 'akshare',
+      provider: 'us_gics',
       providerUsed: 'akshare',
       hotspots: [{ topic: 'AI算力', name: 'AI算力', heatScore: 88, stage: '加速主升' }],
       hotspotCount: 1,
     });
     getHotspotDetail.mockResolvedValueOnce({
       enabled: true,
-      provider: 'akshare',
+      provider: 'us_gics',
       topic: 'AI算力',
       name: 'AI算力',
       summary: 'AI算力 当前热点详情。',
@@ -624,7 +623,7 @@ describe('StockScreeningPage', () => {
 
     render(<StockScreeningPage />);
 
-    await waitFor(() => expect(getHotspots).toHaveBeenCalledWith({ provider: 'akshare', top: 12, refresh: false }));
+    await waitFor(() => expect(getHotspots).toHaveBeenCalledWith({ top: 11, refresh: false }));
     fireEvent.click(screen.getByRole('button', { name: /展开热点题材/ }));
     fireEvent.click(await screen.findByRole('button', { name: /AI算力/ }));
 
@@ -641,14 +640,14 @@ describe('StockScreeningPage', () => {
     });
     getHotspots.mockResolvedValueOnce({
       enabled: true,
-      provider: 'akshare',
+      provider: 'us_gics',
       providerUsed: 'akshare',
       hotspots: [{ topic: 'Moly', name: 'Moly', heatScore: 96, stage: 'warming' }],
       hotspotCount: 1,
       details: {
         Moly: {
           enabled: true,
-          provider: 'akshare',
+          provider: 'us_gics',
           topic: 'Moly',
           name: 'Moly',
           summary: 'Moly event summary',
@@ -661,7 +660,7 @@ describe('StockScreeningPage', () => {
 
     render(<StockScreeningPage />);
 
-    await waitFor(() => expect(getHotspots).toHaveBeenCalledWith({ provider: 'akshare', top: 12, refresh: false }));
+    await waitFor(() => expect(getHotspots).toHaveBeenCalledWith({ top: 11, refresh: false }));
     fireEvent.click(screen.getByRole('button', { name: /展开热点题材/ }));
     fireEvent.click(await screen.findByRole('button', { name: /Moly/ }));
 
@@ -678,7 +677,7 @@ describe('StockScreeningPage', () => {
     });
     getHotspots.mockResolvedValueOnce({
       enabled: true,
-      provider: 'akshare',
+      provider: 'us_gics',
       providerUsed: 'akshare',
       hotspots: [
         {
@@ -700,17 +699,17 @@ describe('StockScreeningPage', () => {
     render(<StockScreeningPage />);
 
     expect(await screen.findByText('选股已开启')).toBeInTheDocument();
-    await waitFor(() => expect(getHotspots).toHaveBeenCalledWith({ provider: 'akshare', top: 12, refresh: false }));
+    await waitFor(() => expect(getHotspots).toHaveBeenCalledWith({ top: 11, refresh: false }));
     expect(getHotspotDetail).not.toHaveBeenCalled();
     fireEvent.click(screen.getByRole('button', { name: /展开热点题材/ }));
     fireEvent.click(screen.getByRole('button', { name: /AI算力/ }));
-    await waitFor(() => expect(getHotspotDetail).toHaveBeenCalledWith({ topic: 'AI算力', provider: 'akshare', refresh: false }));
+    await waitFor(() => expect(getHotspotDetail).toHaveBeenCalledWith({ topic: 'AI算力', refresh: false }));
     expect(getHotspotDetail).toHaveBeenCalledTimes(1);
 
     fireEvent.click(screen.getByRole('button', { name: /机器人执行器/ }));
 
     await waitFor(() =>
-      expect(getHotspotDetail).toHaveBeenLastCalledWith({ topic: '机器人执行器', provider: 'akshare', refresh: false }),
+      expect(getHotspotDetail).toHaveBeenLastCalledWith({ topic: '机器人执行器', refresh: false }),
     );
     await new Promise((resolve) => window.setTimeout(resolve, 0));
     expect(getHotspotDetail).toHaveBeenCalledTimes(2);
@@ -723,7 +722,7 @@ describe('StockScreeningPage', () => {
     });
     getHotspots.mockResolvedValueOnce({
       enabled: true,
-      provider: 'akshare',
+      provider: 'us_gics',
       providerUsed: 'akshare',
       hotspots: [
         {
@@ -746,7 +745,7 @@ describe('StockScreeningPage', () => {
     getHotspotDetail
       .mockResolvedValueOnce({
         enabled: true,
-        provider: 'akshare',
+        provider: 'us_gics',
         topic: 'AI算力',
         name: 'AI算力',
         summary: 'AI算力 盘中发酵。',
@@ -772,7 +771,7 @@ describe('StockScreeningPage', () => {
     fireEvent.click(screen.getByRole('button', { name: /机器人执行器/ }));
 
     await waitFor(() =>
-      expect(getHotspotDetail).toHaveBeenLastCalledWith({ topic: '机器人执行器', provider: 'akshare', refresh: false }),
+      expect(getHotspotDetail).toHaveBeenLastCalledWith({ topic: '机器人执行器', refresh: false }),
     );
     expect(screen.getAllByText('机器人执行器').length).toBeGreaterThan(0);
     expect(screen.getByText('正在补充详情')).toBeInTheDocument();
@@ -783,7 +782,7 @@ describe('StockScreeningPage', () => {
     await act(async () => {
       robotDetail.resolve({
         enabled: true,
-        provider: 'akshare',
+        provider: 'us_gics',
         topic: '机器人执行器',
         name: '机器人执行器',
         summary: '机器人执行器 继续发酵。',
@@ -804,7 +803,7 @@ describe('StockScreeningPage', () => {
     });
     getHotspots.mockResolvedValueOnce({
       enabled: true,
-      provider: 'akshare',
+      provider: 'us_gics',
       providerUsed: 'akshare',
       hotspots: [
         {
@@ -840,17 +839,17 @@ describe('StockScreeningPage', () => {
     expect(await screen.findByText('选股已开启')).toBeInTheDocument();
     fireEvent.click(screen.getByRole('button', { name: /展开热点题材/ }));
     fireEvent.click(await screen.findByRole('button', { name: /AI算力/ }));
-    await waitFor(() => expect(getHotspotDetail).toHaveBeenCalledWith({ topic: 'AI算力', provider: 'akshare', refresh: false }));
+    await waitFor(() => expect(getHotspotDetail).toHaveBeenCalledWith({ topic: 'AI算力', refresh: false }));
 
     fireEvent.click(screen.getByRole('button', { name: /机器人执行器/ }));
 
     await waitFor(() =>
-      expect(getHotspotDetail).toHaveBeenLastCalledWith({ topic: '机器人执行器', provider: 'akshare', refresh: false }),
+      expect(getHotspotDetail).toHaveBeenLastCalledWith({ topic: '机器人执行器', refresh: false }),
     );
     await act(async () => {
       robotDetail.resolve({
         enabled: true,
-        provider: 'akshare',
+        provider: 'us_gics',
         topic: '机器人执行器',
         name: '机器人执行器',
         summary: '机器人执行器 继续发酵。',
@@ -865,7 +864,7 @@ describe('StockScreeningPage', () => {
     await act(async () => {
       aiDetail.resolve({
         enabled: true,
-        provider: 'akshare',
+        provider: 'us_gics',
         topic: 'AI算力',
         name: 'AI算力',
         summary: 'AI算力 旧响应。',
@@ -889,7 +888,7 @@ describe('StockScreeningPage', () => {
     getHotspots
       .mockResolvedValueOnce({
         enabled: true,
-        provider: 'akshare',
+        provider: 'us_gics',
         providerUsed: 'akshare',
         hotspots: [
           {
@@ -909,7 +908,7 @@ describe('StockScreeningPage', () => {
       })
       .mockResolvedValueOnce({
         enabled: true,
-        provider: 'akshare',
+        provider: 'us_gics',
         providerUsed: 'akshare',
         hotspots: [
           {
@@ -924,7 +923,7 @@ describe('StockScreeningPage', () => {
     getHotspotDetail
       .mockResolvedValueOnce({
         enabled: true,
-        provider: 'akshare',
+        provider: 'us_gics',
         topic: 'AI算力',
         name: 'AI算力',
         summary: 'AI算力 盘中发酵。',
@@ -934,7 +933,7 @@ describe('StockScreeningPage', () => {
       })
       .mockResolvedValueOnce({
         enabled: true,
-        provider: 'akshare',
+        provider: 'us_gics',
         topic: 'AI算力',
         name: 'AI算力',
         summary: 'AI算力 刷新后发酵。',
@@ -952,10 +951,9 @@ describe('StockScreeningPage', () => {
 
     fireEvent.click(screen.getByRole('button', { name: /刷新热点题材/ }));
 
-    await waitFor(() => expect(getHotspots).toHaveBeenCalledWith({ provider: 'akshare', top: 12, refresh: true }));
+    await waitFor(() => expect(getHotspots).toHaveBeenCalledWith({ top: 11, refresh: true }));
     await waitFor(() => expect(getHotspotDetail).toHaveBeenLastCalledWith({
       topic: 'AI算力',
-      provider: 'akshare',
       refresh: true,
     }));
     expect(await screen.findByText('刷新后发酵')).toBeInTheDocument();
@@ -972,7 +970,7 @@ describe('StockScreeningPage', () => {
     getHotspots
       .mockResolvedValueOnce({
         enabled: true,
-        provider: 'akshare',
+        provider: 'us_gics',
         providerUsed: 'akshare',
         hotspots: [
           {
@@ -1000,7 +998,7 @@ describe('StockScreeningPage', () => {
 
     fireEvent.click(screen.getByRole('button', { name: /刷新热点题材/ }));
 
-    await waitFor(() => expect(getHotspots).toHaveBeenCalledWith({ provider: 'akshare', top: 12, refresh: true }));
+    await waitFor(() => expect(getHotspots).toHaveBeenCalledWith({ top: 11, refresh: true }));
     expect(await screen.findByText(/manual refresh failed/)).toBeInTheDocument();
     expect(screen.getByText('强势领先')).toBeInTheDocument();
     expect(screen.getByText(/中际旭创、工业富联/)).toBeInTheDocument();
@@ -1035,17 +1033,18 @@ describe('StockScreeningPage', () => {
     await waitFor(() => expect(screen.getByText(/自定义策略 \(custom_strategy_alpha\)/)).toBeInTheDocument());
   });
 
-  it('uses supported Screening strategy ids and cn market', async () => {
+  it('uses supported Screening strategy ids and filters strategies by market', async () => {
     getStrategies.mockResolvedValueOnce({
       enabled: true,
       strategies: [
-        { id: 'balanced_alpha', name: '平衡选股', description: 'desc', category: '框架' },
-        { id: 'capital_heat', name: '资金热度', description: 'desc', category: '动量' },
-        { id: 'dual_low', name: '双低', description: 'desc', category: '价值' },
-        { id: 'oversold_reversal', name: '超跌', description: 'desc', category: '反转' },
-        { id: 'shrink_pullback', name: '缩量回踩', description: 'desc', category: '趋势' },
+        { id: 'balanced_alpha', name: '平衡选股', description: 'desc', category: '框架', marketScope: ['cn'] },
+        { id: 'capital_heat', name: '资金热度', description: 'desc', category: '动量', marketScope: ['cn'] },
+        { id: 'dual_low', name: '双低', description: 'desc', category: '价值', marketScope: ['cn'] },
+        { id: 'oversold_reversal', name: '超跌', description: 'desc', category: '反转', marketScope: ['cn'] },
+        { id: 'shrink_pullback', name: '缩量回踩', description: 'desc', category: '趋势', marketScope: ['cn'] },
+        { id: 'us_liquid_momentum', name: '美股动量', description: 'desc', category: '动量', marketScope: ['us'] },
       ],
-      strategyCount: 5,
+      strategyCount: 6,
     });
     getScreeningStatus.mockResolvedValueOnce({
       enabled: true,
@@ -1062,7 +1061,7 @@ describe('StockScreeningPage', () => {
     expect(await screen.findByText('选股已开启')).toBeInTheDocument();
 
     const marketSelect = screen.getByLabelText('市场') as HTMLSelectElement;
-    expect(Array.from(marketSelect.options).map((option) => option.value)).toEqual(['cn']);
+    expect(Array.from(marketSelect.options).map((option) => option.value)).toEqual(['cn', 'us']);
 
     const strategySelect = screen.getByLabelText('策略') as HTMLSelectElement;
     expect(Array.from(strategySelect.options).map((option) => option.textContent)).toEqual([
@@ -1086,6 +1085,18 @@ describe('StockScreeningPage', () => {
       strategy: 'shrink_pullback',
       maxResults: 3,
     });
+
+    // Switching to the US market keeps only US-scoped strategies selectable.
+    fireEvent.change(marketSelect, { target: { value: 'us' } });
+    expect(Array.from(strategySelect.options).map((option) => option.textContent)).toEqual([
+      '美股动量',
+      '自定义策略…',
+    ]);
+    expect(strategySelect.value).toBe('us_liquid_momentum');
+
+    // Back to cn: the US-only strategy is replaced by the first cn strategy.
+    fireEvent.change(marketSelect, { target: { value: 'cn' } });
+    expect(strategySelect.value).toBe('balanced_alpha');
   });
 
   it('clears previous screening candidates when strategy changes', async () => {

@@ -9,7 +9,9 @@ const rows = [
 ];
 
 test('watchlist signals stay readable and accessible at sidebar widths', async ({ page }, testInfo) => {
-  await page.route('**/src/main.tsx', (route) => route.fulfill({
+  // Vite appends an HMR cache-busting query to the entry script, so match the
+  // pathname rather than a glob.
+  await page.route((url) => url.pathname === '/src/main.tsx', (route) => route.fulfill({
     contentType: 'application/javascript',
     body: `
       import React from '/node_modules/.vite/deps/react.js';

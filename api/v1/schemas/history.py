@@ -107,6 +107,8 @@ class NewsIntelItem(BaseModel):
     title: str = Field(..., description="新闻标题")
     snippet: str = Field("", description="新闻摘要（最多200字）")
     url: str = Field(..., description="新闻链接")
+    source: str = Field("", description="新闻来源")
+    published_date: str = Field("", description="新闻发布日期，未知时为空")
 
     model_config = ConfigDict(json_schema_extra={
         "example": {

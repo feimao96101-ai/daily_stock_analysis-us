@@ -2,6 +2,9 @@ import { formatUiText, type UiLanguage, type UiTextParams } from '../i18n/uiText
 
 const zh = {
   marketA: "A 股",
+  marketUS: "美股",
+  supplementalQuote: "补充报价",
+  snapshotTradingDate: "行情交易日（美东）",
   framework: "综合",
   income: "收益",
   momentum: "动量",
@@ -252,6 +255,9 @@ const zh = {
 
 const en: Record<keyof typeof zh, string> = {
   marketA: "A-shares",
+  marketUS: "US stocks",
+  supplementalQuote: "Supplemental quote",
+  snapshotTradingDate: "Market data session (ET)",
   framework: "Combined",
   income: "Income",
   momentum: "Momentum",

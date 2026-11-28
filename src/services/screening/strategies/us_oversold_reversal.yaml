@@ -1,0 +1,36 @@
+# [美股定制] 美股超跌反转：去掉 PE/PB（美股快照无此字段）与换手率条件。未经回测；
+# 注意 Strata 验证里做空/弱势信号表现差，此策略只作观察名单。
+name: us_oversold_reversal
+display_name: 美股超跌反转
+description: 当日明显下跌但成交仍活跃、具备修复观察价值的候选
+version: "1.0"
+category: reversal
+tags: [reversal, oversold, us]
+analysis_skills: [bottom_volume]
+style:
+  risk_profile: balanced
+  holding_period: short_term
+  execution_style: reversal
+  market_regime: [oversold_repair, range_bound]
+  capital_profile: high_liquidity
+  ui_badge: 反转
+
+screening:
+  enabled: true
+  market_scope: [us]
+  hard_filters:
+    exclude_st: false
+    price_min: 10
+    amount_min: 80000000
+    change_pct_min: -8.0
+    change_pct_max: -2.0
+  tech_weight: 0.45
+  factor_weights:
+    reversal: 0.45
+    stability: 0.25
+    liquidity: 0.20
+    activity: 0.10
+  risk_profile:
+    abnormal_volume_ratio: 5.0
+    weak_signal_score: 35.0
+  max_output: 5

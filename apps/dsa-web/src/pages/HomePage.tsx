@@ -47,7 +47,7 @@ import type {
   TaskInfo,
 } from '../types/analysis';
 import type { RunFlowSnapshotSource } from '../types/runFlow';
-import { getTodayInShanghai, shiftDateKey } from '../utils/format';
+import { shiftDateKey } from '../utils/format';
 import { useStockIndex } from '../hooks/useStockIndex';
 import { resolveRegisteredIndexCanonical, toAssetAwareCodeKey, type AssetAwareAssetType } from '../utils/stockCode';
 
@@ -126,25 +126,27 @@ async function lookupWatchlistHistory(
   return results.filter((entry): entry is WatchlistHistoryLookupResult => entry !== undefined);
 }
 
-function getShanghaiDateKey(value?: string | null): string {
-  if (!value) return '';
+// [美股定制] "Today" follows the US market calendar (America/New_York), not Shanghai.
+// Server timestamps carry an explicit offset; offset-less strings are browser-local
+// (the server runs on this machine).
+const HOME_MARKET_TIME_ZONE = 'America/New_York';
+
+function parseAnalysisTime(value?: string | null): Date | null {
+  if (!value) return null;
   const trimmed = value.trim();
-  const normalized = SERVER_LOCAL_DATE_TIME_PATTERN.test(trimmed)
-    ? `${trimmed.replace(' ', 'T')}+08:00`
-    : trimmed;
+  const normalized = SERVER_LOCAL_DATE_TIME_PATTERN.test(trimmed) ? trimmed.replace(' ', 'T') : trimmed;
   const date = new Date(normalized);
-  if (Number.isNaN(date.getTime())) return '';
-  return new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Shanghai' }).format(date);
+  return Number.isNaN(date.getTime()) ? null : date;
 }
 
-function getShanghaiTimeValue(value?: string | null): number {
-  if (!value) return 0;
-  const trimmed = value.trim();
-  const normalized = SERVER_LOCAL_DATE_TIME_PATTERN.test(trimmed)
-    ? `${trimmed.replace(' ', 'T')}+08:00`
-    : trimmed;
-  const date = new Date(normalized);
-  return Number.isNaN(date.getTime()) ? 0 : date.getTime();
+function getMarketDateKey(value?: string | Date | null): string {
+  const date = value instanceof Date ? value : parseAnalysisTime(value);
+  if (!date) return '';
+  return new Intl.DateTimeFormat('en-CA', { timeZone: HOME_MARKET_TIME_ZONE }).format(date);
+}
+
+function getAnalysisTimeValue(value?: string | null): number {
+  return parseAnalysisTime(value)?.getTime() ?? 0;
 }
 
 function getStockCodeKey(code?: string | null, assetType?: AssetAwareAssetType | null): string {
@@ -223,7 +225,7 @@ async function getTodayAnalysisItems(dateKey: string): Promise<StockBarItem[]> {
   while (true) {
     const response = await historyApi.getList({
       // History dates are filtered in the server's local timezone. Query the
-      // adjacent dates too, then apply the exact Shanghai-day filter below.
+      // adjacent dates too, then apply the exact US-market-day filter below.
       startDate: shiftDateKey(dateKey, -1),
       endDate: shiftDateKey(dateKey, 1),
       page,
@@ -1116,7 +1118,7 @@ const HomePage: React.FC = () => {
     }
   }, [marketReviewRegionOverride, notify, pollMarketReviewStatus, scrollMarketReviewFeedbackIntoView, t]);
 
-  const todayDateKey = getTodayInShanghai();
+  const todayDateKey = getMarketDateKey(new Date());
   useEffect(() => {
     if (sidebarWorkspaceTab !== 'today') {
       return undefined;
@@ -1209,7 +1211,7 @@ const HomePage: React.FC = () => {
         // (e.g. `000016.SH` -> identityKey `sh000016`) without re-parsing.
         identityKey: identity.key,
         latestItem,
-        analyzedToday: !isTodayStatusLoading && !isTodayStatusUnknown && getShanghaiDateKey(latestItem?.lastAnalysisTime) === todayDateKey,
+        analyzedToday: !isTodayStatusLoading && !isTodayStatusUnknown && getMarketDateKey(latestItem?.lastAnalysisTime) === todayDateKey,
         isTodayStatusLoading,
         isTodayStatusUnknown,
         activeTask: key ? activeTaskByCode.get(key) : undefined,
@@ -1248,30 +1250,34 @@ const HomePage: React.FC = () => {
   );
 
   const todayAnalysisItems = useMemo(() => {
-    const itemsById = new Map<number, StockBarItem>();
+    const itemsByStock = new Map<string, StockBarItem>();
     const addItem = (item: StockBarItem) => {
       if (item.stockCode === 'MARKET' || item.reportType === 'market_review') {
         return;
       }
-      if (getShanghaiDateKey(item.lastAnalysisTime) !== todayDateKey) {
+      if (getMarketDateKey(item.lastAnalysisTime) !== todayDateKey) {
         return;
       }
-      itemsById.set(item.id, item);
+      // [美股定制] One card per stock: keep only its latest analysis today.
+      const existing = itemsByStock.get(item.stockCode);
+      if (!existing || getAnalysisTimeValue(item.lastAnalysisTime) > getAnalysisTimeValue(existing.lastAnalysisTime)) {
+        itemsByStock.set(item.stockCode, item);
+      }
     };
 
     for (const item of todayHistoryItems) {
       addItem(item);
     }
 
-    return Array.from(itemsById.values())
+    return Array.from(itemsByStock.values())
       .sort((left, right) => {
         const leftScore = typeof left.sentimentScore === 'number' ? left.sentimentScore : -1;
         const rightScore = typeof right.sentimentScore === 'number' ? right.sentimentScore : -1;
         if (rightScore !== leftScore) {
           return rightScore - leftScore;
         }
-        const leftTime = getShanghaiTimeValue(left.lastAnalysisTime);
-        const rightTime = getShanghaiTimeValue(right.lastAnalysisTime);
+        const leftTime = getAnalysisTimeValue(left.lastAnalysisTime);
+        const rightTime = getAnalysisTimeValue(right.lastAnalysisTime);
         return rightTime - leftTime;
       });
   }, [todayDateKey, todayHistoryItems]);

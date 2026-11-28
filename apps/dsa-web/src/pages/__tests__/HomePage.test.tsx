@@ -830,7 +830,7 @@ describe('HomePage', () => {
   });
 
   it('blocks pending watchlist submission when the stock-bar refresh after completion fails', async () => {
-    const todayInShanghai = new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Shanghai' }).format(new Date());
+    const todayInNewYork = new Intl.DateTimeFormat('en-CA', { timeZone: 'America/New_York' }).format(new Date());
     vi.mocked(systemConfigApi.getWatchlist).mockResolvedValue(['600519']);
     vi.mocked(historyApi.getStockBarList)
       .mockResolvedValueOnce({
@@ -857,7 +857,7 @@ describe('HomePage', () => {
           sentimentScore: 80,
           operationAdvice: '观察',
           analysisCount: 2,
-          lastAnalysisTime: `${todayInShanghai}T10:00:00+08:00`,
+          lastAnalysisTime: `${todayInNewYork}T12:00:00-05:00`,
         }],
       });
     vi.mocked(historyApi.getList).mockResolvedValue({
@@ -1984,11 +1984,12 @@ describe('HomePage', () => {
     }
   });
 
-  it('keeps Shanghai-day records that fall on the previous server date', async () => {
-    const todayInShanghai = new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Shanghai' }).format(new Date());
-    const rangeStart = new Date(`${todayInShanghai}T12:00:00Z`);
+  // [美股定制] "Today" follows the US market calendar (America/New_York).
+  it('keeps US-market-day records whose UTC date is already the next day', async () => {
+    const todayInNewYork = new Intl.DateTimeFormat('en-CA', { timeZone: 'America/New_York' }).format(new Date());
+    const rangeStart = new Date(`${todayInNewYork}T12:00:00Z`);
     rangeStart.setUTCDate(rangeStart.getUTCDate() - 1);
-    const rangeEnd = new Date(`${todayInShanghai}T12:00:00Z`);
+    const rangeEnd = new Date(`${todayInNewYork}T12:00:00Z`);
     rangeEnd.setUTCDate(rangeEnd.getUTCDate() + 1);
     const startDate = rangeStart.toISOString().slice(0, 10);
     const endDate = rangeEnd.toISOString().slice(0, 10);
@@ -2007,13 +2008,14 @@ describe('HomePage', () => {
           limit: 100,
           items: [{
             id: 71,
-            queryId: 'q-shanghai-boundary',
+            queryId: 'q-new-york-boundary',
             stockCode: 'AAPL',
             stockName: 'Apple',
             reportType: 'detailed' as const,
             sentimentScore: 88,
             operationAdvice: '买入',
-            createdAt: `${startDate}T16:30:00Z`,
+            // 01:30Z on the next UTC day is still the evening of today in New York.
+            createdAt: `${endDate}T01:30:00Z`,
           }],
         });
       }
@@ -2035,6 +2037,49 @@ describe('HomePage', () => {
     fireEvent.click(await screen.findByRole('button', { name: '今日' }));
 
     expect(await screen.findByRole('button', { name: /Apple/ })).toBeInTheDocument();
+  });
+
+  it('shows one Today card per stock using its latest analysis', async () => {
+    const todayInNewYork = new Intl.DateTimeFormat('en-CA', { timeZone: 'America/New_York' }).format(new Date());
+    const item = (id: number, code: string, name: string, score: number, hour: string) => ({
+      id,
+      queryId: `q-${id}`,
+      stockCode: code,
+      stockName: name,
+      reportType: 'detailed' as const,
+      sentimentScore: score,
+      operationAdvice: '观望',
+      createdAt: `${todayInNewYork}T${hour}:00:00-05:00`,
+    });
+    vi.mocked(historyApi.getStockBarList).mockResolvedValue({ total: 0, items: [] });
+    vi.mocked(historyApi.getList).mockImplementation((params: { page?: number } = {}) => Promise.resolve(
+      (params.page ?? 1) === 1
+        ? {
+          total: 4,
+          page: 1,
+          limit: 100,
+          items: [
+            item(91, 'AAPL', 'Apple', 65, '09'),
+            item(92, 'AAPL', 'Apple', 58, '11'),
+            item(93, 'AAPL', 'Apple', 62, '10'),
+            item(94, 'MSFT', 'Microsoft', 70, '10'),
+          ],
+        }
+        : { total: 4, page: params.page ?? 1, limit: 100, items: [] },
+    ));
+
+    render(
+      <MemoryRouter>
+        <HomePage />
+      </MemoryRouter>,
+    );
+
+    fireEvent.click(await screen.findByRole('button', { name: '今日' }));
+
+    const appleCards = await screen.findAllByRole('button', { name: /Apple/ });
+    expect(appleCards).toHaveLength(1);
+    expect(appleCards[0]).toHaveTextContent('58');
+    expect(screen.getAllByRole('button', { name: /Microsoft/ })).toHaveLength(1);
   });
 
   it('shows an error instead of capped stock-bar fallback when Today ranking load fails', async () => {

@@ -9,33 +9,18 @@ import { getReportText } from '../../utils/reportLanguage';
 interface QuantFactorPanelProps {
   stockCode: string;
   language?: ReportLanguage;
-  action?: string | null;
   actionLabel?: string | null;
   sentimentScore?: number;
 }
 
 const CATEGORY_ORDER = ['trend', 'volume', 'volatility', 'kbar', 'price'];
-const bullishActions = new Set(['buy', 'add']);
-const bearishActions = new Set(['sell', 'reduce', 'avoid']);
-
-const stanceOf = (action?: string | null): 'bullish' | 'bearish' | 'neutral' => {
-  const key = (action || '').toLowerCase();
-  if (bullishActions.has(key)) return 'bullish';
-  if (bearishActions.has(key)) return 'bearish';
-  return 'neutral';
-};
-
-const signalVariant = (signal?: string | null): 'success' | 'danger' | 'info' | 'default' => {
-  if (signal === 'quant_bullish') return 'success';
-  if (signal === 'quant_bearish') return 'danger';
-  if (signal === 'quant_neutral') return 'info';
-  return 'default';
-};
-
+// [美股定制] The composite is an unsigned mean of factor z-scores and the model has
+// ~0 out-of-sample IC, so the badge is a neutral profile bucket (no red/green, no
+// bullish/bearish wording) and it is never compared against the AI conclusion.
 const signalLabel = (signal: string | undefined | null, text: Record<string, string>): string => {
-  if (signal === 'quant_bullish') return text.signalBullish;
-  if (signal === 'quant_bearish') return text.signalBearish;
-  if (signal === 'quant_neutral') return text.signalNeutral;
+  if (signal === 'profile_high') return text.profileHigh;
+  if (signal === 'profile_low') return text.profileLow;
+  if (signal === 'profile_mid') return text.profileMid;
   return text.signalUnknown;
 };
 
@@ -52,7 +37,6 @@ const formatIc = (value: number | null | undefined): string => {
 export const QuantFactorPanel: React.FC<QuantFactorPanelProps> = ({
   stockCode,
   language = 'zh',
-  action,
   actionLabel,
   sentimentScore,
 }) => {
@@ -122,15 +106,6 @@ export const QuantFactorPanel: React.FC<QuantFactorPanelProps> = ({
   }
 
   const percentile = Number.isFinite(item.universePercentile) ? (item.universePercentile as number) : null;
-  const llmStance = stanceOf(action);
-  const quantStance =
-    item.signal === 'quant_bullish' ? 'bullish' : item.signal === 'quant_bearish' ? 'bearish' : 'neutral';
-  const comparison =
-    llmStance === 'neutral' || quantStance === 'neutral'
-      ? text.compareNeutral
-      : llmStance === quantStance
-        ? text.compareAgree
-        : text.compareConflict;
 
   const categories = CATEGORY_ORDER
     .map((key) => item.categoryScores[key])
@@ -145,14 +120,20 @@ export const QuantFactorPanel: React.FC<QuantFactorPanelProps> = ({
         eyebrow={text.eyebrow}
         title={text.title}
         actions={
-          <Badge variant={signalVariant(item.signal)}>
+          <Badge variant="default">
             {signalLabel(item.signal, text)}
             {percentile !== null ? ` · ${percentile.toFixed(0)}%` : ''}
           </Badge>
         }
       />
 
-      {/* AI 结论 vs 量化因子：并排对照 */}
+      {showWarning && (
+        <p className="mb-3 rounded-lg border border-warning/30 bg-warning/10 px-3 py-2 text-xs text-warning">
+          {text.warning}
+        </p>
+      )}
+
+      {/* AI 结论与量化因子画像各自展示，不做方向对照 */}
       <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
         <div className="rounded-xl border border-subtle bg-card/70 p-3">
           <p className="label-uppercase">{text.llmSide}</p>
@@ -189,8 +170,6 @@ export const QuantFactorPanel: React.FC<QuantFactorPanelProps> = ({
           </p>
         </div>
       </div>
-
-      <p className="mt-3 text-xs text-secondary-text">{comparison}</p>
 
       {categories.length > 0 && (
         <div className="mt-4">
@@ -236,9 +215,6 @@ export const QuantFactorPanel: React.FC<QuantFactorPanelProps> = ({
 
       <div className="mt-4 border-t border-subtle pt-3">
         <p className="label-uppercase">{text.validation}</p>
-        {showWarning && (
-          <p className="mt-1 text-xs text-warning">{text.warning}</p>
-        )}
         <p className="mt-1 text-xs text-muted-text">
           {text.ic}: {formatIc(panel.avgPearsonIc)} · {text.spearmanIc}: {formatIc(panel.avgSpearmanIc)} ·
           {verdict.note ? ` ${verdict.note}` : ''}

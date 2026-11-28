@@ -33,7 +33,7 @@ const basePanel = {
       modelPercentile: 0.2,
       compositeZ: 0.0604,
       universePercentile: 66.5,
-      signal: 'quant_neutral',
+      signal: 'profile_mid',
       categoryScores: {
         trend: { label: '趋势/动量', score: 49.6, meanZ: -0.02 },
         volume: { label: '量能', score: 52.0, meanZ: 0.12 },
@@ -56,7 +56,6 @@ describe('QuantFactorPanel', () => {
       <QuantFactorPanel
         stockCode="AAPL"
         language="zh"
-        action="hold"
         actionLabel="观望"
         sentimentScore={55}
       />,
@@ -67,22 +66,23 @@ describe('QuantFactorPanel', () => {
     expect(screen.getByText('量化因子分')).toBeInTheDocument();
     expect(screen.getByText('观望')).toBeInTheDocument();
     expect(screen.getByText(/66\.5/)).toBeInTheDocument();
-    expect(screen.getByText(/一方没有明确方向，仅作因子画像参考/)).toBeInTheDocument();
+    // No bullish/bearish comparison against the AI conclusion is rendered.
+    expect(screen.queryByText(/方向一致|方向不一致|一方没有明确方向/)).not.toBeInTheDocument();
     expect(screen.getByText(/该模型 walk-forward 验证的 OOS IC 接近 0/)).toBeInTheDocument();
     expect(screen.getByText(/趋势\/动量/)).toBeInTheDocument();
     expect(screen.getByText('VMA5')).toBeInTheDocument();
   });
 
-  it('marks a bullish percentile and agreement with a buy action', async () => {
+  it('labels a high percentile as a neutral profile bucket, not a direction', async () => {
     vi.mocked(quantApi.getFactors).mockResolvedValue({
       ...basePanel,
-      items: [{ ...basePanel.items[0], universePercentile: 93.8, signal: 'quant_bullish' }],
+      items: [{ ...basePanel.items[0], universePercentile: 93.8, signal: 'profile_high' }],
     } as never);
 
-    render(<QuantFactorPanel stockCode="NVDA" language="zh" action="buy" actionLabel="买入" />);
+    render(<QuantFactorPanel stockCode="NVDA" language="zh" actionLabel="买入" />);
 
-    expect(await screen.findByText('量化偏多 · 94%')).toBeInTheDocument();
-    expect(screen.getByText(/量化因子与 AI 结论方向一致/)).toBeInTheDocument();
+    expect(await screen.findByText('画像分位 高 · 94%')).toBeInTheDocument();
+    expect(screen.queryByText(/偏多|偏空|方向一致/)).not.toBeInTheDocument();
   });
 
   it('shows the market guard for non-US codes instead of a score', async () => {
@@ -104,7 +104,7 @@ describe('QuantFactorPanel', () => {
       ],
     } as never);
 
-    render(<QuantFactorPanel stockCode="600519" language="zh" action="hold" actionLabel="观望" />);
+    render(<QuantFactorPanel stockCode="600519" language="zh" actionLabel="观望" />);
     expect(await screen.findByText(/非美股代码不支持/)).toBeInTheDocument();
     expect(screen.queryByText('量化因子分')).not.toBeInTheDocument();
   });

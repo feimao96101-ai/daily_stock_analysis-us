@@ -9,7 +9,8 @@ Alpha158 + LightGBM 离线训练 / 验证脚本。
 
 用法：
   cd /Users/feimao/daily_stock_analysis
-  .venv/bin/python scripts/train_alpha158.py --symbols-dir backtest_lab/data --years 10
+  .venv/bin/python scripts/train_alpha158.py --symbols-dir ~/quant-trading-platform/research/dsa_backtest_lab/data --years 10
+  （[美股定制] 10 年日线 CSV 原在 backtest_lab/data，已移出 DSA 仓库到量化仓库 research/ 下）
 
 口径与纪律（写进 meta，前端 tooltip 也引用）：
   * 标签 = qlib Alpha158 默认标签 Ref($close,-2)/Ref($close,-1)-1，
@@ -293,7 +294,8 @@ def run_folds(X, y, er, codes, dates, year, args) -> List[Dict[str, float]]:
 
 def main() -> None:
     ap = argparse.ArgumentParser()
-    ap.add_argument("--symbols-dir", default="backtest_lab/data")
+    ap.add_argument("--symbols-dir", required=True,
+                    help="每只股票一个 {TICKER}.csv 的日线目录，例如 ~/quant-trading-platform/research/dsa_backtest_lab/data")
     ap.add_argument("--out-dir", default="data/quant_models")
     ap.add_argument("--num-iter", type=int, default=250)
     ap.add_argument("--min-bars", type=int, default=200)
@@ -301,6 +303,9 @@ def main() -> None:
     ap.add_argument("--snapshot", action="store_true", help="生成 universe 快照（最新交易日因子+模型分）")
     ap.add_argument("--stage", default="all", choices=["dataset", "folds", "final", "all"])
     args = ap.parse_args()
+    args.symbols_dir = os.path.expanduser(args.symbols_dir)
+    if not os.path.isdir(args.symbols_dir):
+        ap.error(f"--symbols-dir 不存在: {args.symbols_dir}")
 
     os.makedirs(args.out_dir, exist_ok=True)
     X, y, er, codes, dates, year, n_symbols = load_or_build_dataset(args)

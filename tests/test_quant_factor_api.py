@@ -27,7 +27,7 @@ SAMPLE_ITEM = {
     "model_percentile": 0.2,
     "composite_z": 0.0604,
     "universe_percentile": 66.5,
-    "signal": "quant_neutral",
+    "signal": "profile_mid",
     "category_scores": {
         "trend": {"label": "趋势/动量", "score": 61.0, "mean_z": 0.22},
         "volume": {"label": "量能", "score": 58.5, "mean_z": 0.17},
@@ -86,7 +86,7 @@ def test_quant_factors_endpoint(client: TestClient, monkeypatch) -> None:
     codes = [item["code"] for item in payload["items"]]
     assert codes == ["AAPL", "MSFT"]
     assert payload["items"][0]["universe_percentile"] == 66.5
-    assert payload["items"][0]["signal"] == "quant_neutral"
+    assert payload["items"][0]["signal"] == "profile_mid"
 
 
 def test_quant_factors_deduplicates_and_caps_codes(client: TestClient, monkeypatch) -> None:

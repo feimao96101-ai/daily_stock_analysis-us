@@ -969,7 +969,7 @@ class ScreeningService:
     def _us_gics_hotspots(self, *, top: int, refresh: bool, include_details: bool) -> Dict[str, Any]:
         """Build the 11-sector US GICS hotspot view from the S&P 500 daily cache.
 
-        Read-only data source: backtest_lab/data/{TICKER}.csv (S&P 500 daily closes)
+        Read-only data source: data/us_daily/sp500_daily_3y.parquet (S&P 500 daily bars)
         + data/screening/sp500_sectors.json (ticker -> GICS sector). No network, no
         eastmoney. History append only on refresh so trends appear >=2 refreshes.
         """

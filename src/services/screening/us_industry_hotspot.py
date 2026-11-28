@@ -5,7 +5,8 @@
 
 Data source (read-only, no live fetches, no eastmoney):
 - data/screening/sp500_sectors.json — ticker -> GICS sector (11 sectors, 503 tickers)
-- backtest_lab/data/{TICKER}.csv — full daily closes (2016-2026, S&P 500 daily bars)
+- data/us_daily/sp500_daily_3y.parquet — split-adjusted S&P 500 daily bars
+  (scripts/backfill_us_daily.py). [美股定制] 原读 backtest_lab/data/*.csv（研究目录，已移出仓库）。
 
 Heat/coverage/trend reuse the screening chain's _board_heat_score formula and
 hotspot.history.jsonl trend mechanism. Refresh always appends a line to the
@@ -36,7 +37,7 @@ from src.services.screening.hotspot import (
 
 _REPO_ROOT = Path(__file__).resolve().parents[3]
 DEFAULT_SECTORS_FILE = _REPO_ROOT / "data" / "screening" / "sp500_sectors.json"
-DEFAULT_DAILY_DATA_DIR = _REPO_ROOT / "backtest_lab" / "data"
+DEFAULT_DAILY_DATA_FILE = _REPO_ROOT / "data" / "us_daily" / "sp500_daily_3y.parquet"
 
 
 def load_sp500_sector_map(sectors_file: str | Path | None = None) -> dict[str, str]:
@@ -54,31 +55,64 @@ def load_sp500_sector_map(sectors_file: str | Path | None = None) -> dict[str, s
     return cleaned
 
 
-def ticker_change_pct(csv_path: str | Path) -> float | None:
-    path = Path(csv_path)
+def load_latest_changes(data_file: str | Path | None = None) -> tuple[dict[str, float], str | None]:
+    """Change% of every ticker on the dataset's latest common trading day.
+
+    All tickers are compared on the same two dates (latest vs previous trading
+    day in the file), so stale or lagging symbols cannot mix different days.
+    Returns (ticker -> change_pct, as_of ISO date or None).
+    """
+    path = Path(data_file) if data_file else DEFAULT_DAILY_DATA_FILE
     if not path.is_file():
-        return None
+        return {}, None
     try:
-        df = pd.read_csv(path, usecols=["close"])
+        df = pd.read_parquet(path, columns=["code", "date", "close"])
     except Exception:
-        return None
-    closes = pd.to_numeric(df["close"], errors="coerce").dropna()
-    if len(closes) < 2:
-        return None
-    prev, last = float(closes.iloc[-2]), float(closes.iloc[-1])
-    if prev == 0:
-        return None
-    return (last - prev) / prev * 100.0
+        return {}, None
+    if df.empty:
+        return {}, None
+    df["date"] = pd.to_datetime(df["date"]).dt.normalize()
+    dates = sorted(df["date"].unique())
+    if len(dates) < 2:
+        return {}, None
+    prev_day, last_day = dates[-2], dates[-1]
+    pivot = (
+        df[df["date"].isin([prev_day, last_day])]
+        .pivot_table(index="code", columns="date", values="close", aggfunc="last")
+    )
+    changes: dict[str, float] = {}
+    for code, row in pivot.iterrows():
+        prev, last = row.get(prev_day), row.get(last_day)
+        if pd.notna(prev) and pd.notna(last) and float(prev) != 0:
+            changes[str(code).strip().upper()] = (float(last) - float(prev)) / float(prev) * 100.0
+    return changes, pd.Timestamp(last_day).date().isoformat()
+
+
+def _staleness(as_of: str | None) -> tuple[bool, float | None]:
+    """Stale when the data ends before the latest completed US trading day."""
+    if not as_of:
+        return True, None
+    as_of_day = pd.Timestamp(as_of).date()
+    try:
+        from src.core.trading_calendar import get_effective_trading_date
+
+        expected = get_effective_trading_date("us")
+    except Exception:
+        expected = None
+    close_utc = pd.Timestamp(as_of).tz_localize("America/New_York") + pd.Timedelta(hours=16)
+    age_hours = round((pd.Timestamp.now(tz="UTC") - close_utc).total_seconds() / 3600.0, 1)
+    stale = bool(expected and as_of_day < pd.Timestamp(expected).date())
+    return stale, max(age_hours, 0.0)
 
 
 def _load_sector_members(
     mapping: dict[str, str],
-    data_dir: Path,
+    changes: dict[str, float],
     source_errors: list[str],
 ) -> dict[str, list[dict[str, Any]]]:
     per_sector: dict[str, list[dict[str, Any]]] = {}
     for ticker, sector in mapping.items():
-        change = ticker_change_pct(data_dir / f"{ticker}.csv")
+        change = changes.get(ticker)
         if change is None:
             source_errors.append(f"{ticker}: missing/invalid daily closes")
             continue
@@ -91,17 +125,18 @@ def build_us_industry_hotspots(
     top: int = 11,
     history_path: str | Path | None = None,
     sectors_file: str | Path | None = None,
-    data_dir: str | Path | None = None,
+    data_file: str | Path | None = None,
 ) -> HotspotResults:
     """Build the 11 GICS industry hotspot rows from the S&P 500 daily cache."""
     sectors_path = Path(sectors_file) if sectors_file else DEFAULT_SECTORS_FILE
-    data_path = Path(data_dir) if data_dir else DEFAULT_DAILY_DATA_DIR
+    data_path = Path(data_file) if data_file else DEFAULT_DAILY_DATA_FILE
     mapping = load_sp500_sector_map(sectors_path)
     if not mapping:
         raise ValueError(f"S&P 500 sector map not found or empty: {sectors_path}")
 
     source_errors: list[str] = []
-    per_sector = _load_sector_members(mapping, data_path, source_errors)
+    changes, as_of = load_latest_changes(data_path)
+    per_sector = _load_sector_members(mapping, changes, source_errors)
     if not per_sector:
         raise ValueError(f"no S&P 500 daily closes available in {data_path}")
 
@@ -186,11 +221,14 @@ def build_us_industry_hotspots(
 
     max_rows = max(1, min(int(top or 11), 50))
     selected = summaries[:max_rows]
+    stale, stale_age_hours = _staleness(as_of)
     return HotspotResults(
         selected,
-        provider_used="us_gics",
+        provider_used=f"us_gics:sp500_daily@{as_of}",
         fallback_used=False,
         source_errors=source_errors,
+        stale=stale,
+        stale_age_hours=stale_age_hours,
     )
 
 
@@ -200,13 +238,14 @@ def build_us_industry_hotspot_detail(
     top_stocks: int = 10,
     history_path: str | Path | None = None,
     sectors_file: str | Path | None = None,
-    data_dir: str | Path | None = None,
+    data_file: str | Path | None = None,
 ) -> HotspotDetail:
     """Build one GICS industry detail view (stocks + summary)."""
     topic_text = _safe_text(topic)
     source_errors: list[str] = []
     mapping = load_sp500_sector_map(sectors_file)
-    per_sector = _load_sector_members(mapping, Path(data_dir) if data_dir else DEFAULT_DAILY_DATA_DIR, source_errors)
+    changes, _as_of = load_latest_changes(data_file)
+    per_sector = _load_sector_members(mapping, changes, source_errors)
 
     members = per_sector.get(topic_text) or []
     if not members:

@@ -34,6 +34,9 @@ for c, g in df.groupby("code"):
     miss = span.difference(pd.DatetimeIndex(g["date"]))
     if len(miss):
         gaps[c] = [d.date().isoformat() for d in miss]
+tail = df.groupby("code")["date"].max()
+tail = tail[tail < days[-1]]
+w(f"- 结尾提前断档（最后日期早于 {days[-1].date()}）的股票：{len(tail)} 只" + ("" if tail.empty else "：" + "；".join(f"{c}(止于 {d.date()})" for c, d in tail.items())))
 w(f"- 存续区间内缺失交易日的股票：{len(gaps)} 只" + ("" if not gaps else "：" + "；".join(f"{k}({len(v)}天: {', '.join(v[:5])}{'…' if len(v)>5 else ''})" for k, v in list(gaps.items())[:30])))
 w(f"- 不在交易日历里的多余日期：{len(extra)} 个 {sorted(str(pd.Timestamp(x).date()) for x in extra)[:10]}\n")
 

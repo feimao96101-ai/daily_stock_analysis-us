@@ -390,13 +390,15 @@ def test_list_latest_status_update_and_lazy_expire(isolated_db) -> None:
     assert total == 1
     assert rows[0].id == new_row.id
 
+    # [美股定制] Nx 决定：同一股票同一范围（市场/画像/阶段/周期）只保留最新一条
+    # active 信号，较旧的 active 信号不再返回（原上游行为是全部返回）。
     latest = repo.get_latest_active(stock_codes=["600519"], limit=2)
-    assert [row.id for row in latest] == [new_row.id, old_row.id]
+    assert [row.id for row in latest] == [new_row.id]
     assert repo.get(expired_row.id).status == "expired"
     assert repo.expire_due_signals() == 0
 
     latest_after_expire = repo.get_latest_active(stock_codes=["600519"], limit=2)
-    assert [row.id for row in latest_after_expire] == [new_row.id, old_row.id]
+    assert [row.id for row in latest_after_expire] == [new_row.id]
 
     updated = repo.update_status(
         new_row.id,
@@ -406,6 +408,8 @@ def test_list_latest_status_update_and_lazy_expire(isolated_db) -> None:
     )
     assert updated.status == "closed"
     assert updated.metadata_json == '{"closed_by":"test"}'
+    # Once the newest signal is closed, the older active one becomes the latest.
+    assert [row.id for row in repo.get_latest_active(stock_codes=["600519"], limit=2)] == [old_row.id]
     assert repo.update_status(999999, status="closed") is None
 
 

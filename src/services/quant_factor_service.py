@@ -258,13 +258,19 @@ class Alpha158QuantService:
 
     @staticmethod
     def _signal(percentile: Optional[float]) -> str:
+        """Descriptive universe-profile bucket, NOT a direction.
+
+        [美股定制] The composite is an unsigned mean of 158 factor z-scores and the
+        model's walk-forward OOS IC is ~0, so high/low says where the stock sits in
+        the factor profile, not whether it will rise or fall.
+        """
         if percentile is None:
             return "unknown"
         if percentile >= 70:
-            return "quant_bullish"
+            return "profile_high"
         if percentile <= 30:
-            return "quant_bearish"
-        return "quant_neutral"
+            return "profile_low"
+        return "profile_mid"
 
 
 _service: Optional[Alpha158QuantService] = None

@@ -21,7 +21,7 @@ class QuantPanelItem(BaseModel):
     model_percentile: Optional[float] = Field(None, description="模型分在 universe 快照中的百分位")
     composite_z: Optional[float] = Field(None, description="158 个因子 z-score 均值（透明合成分）")
     universe_percentile: Optional[float] = Field(None, description="合成因子分在 universe 中的百分位")
-    signal: Optional[str] = Field(None, description="quant_bullish / quant_neutral / quant_bearish")
+    signal: Optional[str] = Field(None, description="profile_high / profile_mid / profile_low（描述性画像分位，不代表方向）")
     category_scores: Dict[str, Any] = Field(default_factory=dict, description="按因子类别的 0-100 分数")
     display_features: List[Dict[str, Any]] = Field(default_factory=list, description="可解释的关键因子原始值")
     top_features: List[Dict[str, Any]] = Field(default_factory=list, description="贡献最大的因子（按 |z|）")

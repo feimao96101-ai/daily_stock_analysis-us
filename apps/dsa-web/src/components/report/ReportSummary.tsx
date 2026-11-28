@@ -73,7 +73,6 @@ export const ReportSummary: React.FC<ReportSummaryProps> = ({
       <QuantFactorPanel
         stockCode={meta.stockCode}
         language={reportLanguage}
-        action={summary.action}
         actionLabel={summary.actionLabel || summary.operationAdvice}
         sentimentScore={summary.sentimentScore}
       />

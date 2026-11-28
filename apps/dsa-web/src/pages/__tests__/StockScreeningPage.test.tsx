@@ -1034,17 +1034,17 @@ describe('StockScreeningPage', () => {
   });
 
   it('uses supported Screening strategy ids and filters strategies by market', async () => {
+    // [美股定制] The market selector only offers US; A-share strategies returned by
+    // the backend stay hidden and the "custom strategy" option is not offered.
     getStrategies.mockResolvedValueOnce({
       enabled: true,
       strategies: [
         { id: 'balanced_alpha', name: '平衡选股', description: 'desc', category: '框架', marketScope: ['cn'] },
-        { id: 'capital_heat', name: '资金热度', description: 'desc', category: '动量', marketScope: ['cn'] },
         { id: 'dual_low', name: '双低', description: 'desc', category: '价值', marketScope: ['cn'] },
-        { id: 'oversold_reversal', name: '超跌', description: 'desc', category: '反转', marketScope: ['cn'] },
-        { id: 'shrink_pullback', name: '缩量回踩', description: 'desc', category: '趋势', marketScope: ['cn'] },
         { id: 'us_liquid_momentum', name: '美股动量', description: 'desc', category: '动量', marketScope: ['us'] },
+        { id: 'us_trend_following', name: '美股趋势跟踪', description: 'desc', category: '趋势', marketScope: ['us'] },
       ],
-      strategyCount: 6,
+      strategyCount: 4,
     });
     getScreeningStatus.mockResolvedValueOnce({
       enabled: true,
@@ -1061,50 +1061,33 @@ describe('StockScreeningPage', () => {
     expect(await screen.findByText('选股已开启')).toBeInTheDocument();
 
     const marketSelect = screen.getByLabelText('市场') as HTMLSelectElement;
-    expect(Array.from(marketSelect.options).map((option) => option.value)).toEqual(['cn', 'us']);
+    expect(Array.from(marketSelect.options).map((option) => option.value)).toEqual(['us']);
 
     const strategySelect = screen.getByLabelText('策略') as HTMLSelectElement;
     expect(Array.from(strategySelect.options).map((option) => option.textContent)).toEqual([
-      '平衡选股',
-      '资金热度',
-      '双低',
-      '超跌',
-      '缩量回踩',
-      '自定义策略…',
+      '美股动量',
+      '美股趋势跟踪',
     ]);
+    expect(strategySelect.value).toBe('us_liquid_momentum');
 
-    ['balanced_alpha', 'capital_heat', 'oversold_reversal', 'shrink_pullback'].forEach((id) => {
-      fireEvent.change(strategySelect, { target: { value: id } });
-      expect(strategySelect.value).toBe(id);
-    });
+    fireEvent.change(strategySelect, { target: { value: 'us_trend_following' } });
+    expect(strategySelect.value).toBe('us_trend_following');
 
     fireEvent.click(screen.getByRole('button', { name: /运行选股/ }));
     await waitFor(() => expect(screenStocks).toHaveBeenCalledTimes(1));
     expect(screenStocks).toHaveBeenCalledWith({
-      market: 'cn',
-      strategy: 'shrink_pullback',
+      market: 'us',
+      strategy: 'us_trend_following',
       maxResults: 3,
     });
-
-    // Switching to the US market keeps only US-scoped strategies selectable.
-    fireEvent.change(marketSelect, { target: { value: 'us' } });
-    expect(Array.from(strategySelect.options).map((option) => option.textContent)).toEqual([
-      '美股动量',
-      '自定义策略…',
-    ]);
-    expect(strategySelect.value).toBe('us_liquid_momentum');
-
-    // Back to cn: the US-only strategy is replaced by the first cn strategy.
-    fireEvent.change(marketSelect, { target: { value: 'cn' } });
-    expect(strategySelect.value).toBe('balanced_alpha');
   });
 
   it('clears previous screening candidates when strategy changes', async () => {
     getStrategies.mockResolvedValueOnce({
       enabled: true,
       strategies: [
-        { id: 'dual_low', name: '双低选股', description: 'desc', category: '价值' },
-        { id: 'capital_heat', name: '资金热度', description: 'desc', category: '动量' },
+        { id: 'us_liquid_momentum', name: '美股动量', description: 'desc', category: '动量', marketScope: ['us'] },
+        { id: 'us_trend_following', name: '美股趋势跟踪', description: 'desc', category: '趋势', marketScope: ['us'] },
       ],
       strategyCount: 2,
     });
@@ -1117,7 +1100,7 @@ describe('StockScreeningPage', () => {
       candidates: [
         {
           rank: 1,
-          code: '000001',
+          code: 'AAPL',
           name: '旧策略股票',
           score: 88.5,
           reason: 'old result',
@@ -1134,11 +1117,11 @@ describe('StockScreeningPage', () => {
     expect(await screen.findByText('旧策略股票')).toBeInTheDocument();
     expect(screen.getByText('选股完成')).toBeInTheDocument();
 
-    fireEvent.change(screen.getByLabelText('策略'), { target: { value: 'capital_heat' } });
+    fireEvent.change(screen.getByLabelText('策略'), { target: { value: 'us_trend_following' } });
 
     expect(screen.queryByText('旧策略股票')).not.toBeInTheDocument();
     expect(screen.queryByText('选股完成')).not.toBeInTheDocument();
-    expect(screen.getByLabelText('策略')).toHaveValue('capital_heat');
+    expect(screen.getByLabelText('策略')).toHaveValue('us_trend_following');
   });
 
   it('hands a screening candidate to DSA analysis with mapped skills', async () => {
@@ -1264,14 +1247,21 @@ describe('StockScreeningPage', () => {
   });
 
   it('keeps a restored screening task recoverable when status polling times out', async () => {
+    getStrategies.mockResolvedValue({
+      enabled: true,
+      strategies: [
+        { id: 'us_liquid_momentum', name: '美股动量', description: 'desc', category: '动量', marketScope: ['us'] },
+      ],
+      strategyCount: 1,
+    });
     getScreeningStatus.mockResolvedValue({
       enabled: true,
       available: true,
     });
     window.sessionStorage.setItem('dsa.screening.activeScreenTask.v1', JSON.stringify({
       taskId: 'screen-task-1',
-      market: 'cn',
-      strategy: 'dual_low',
+      market: 'us',
+      strategy: 'us_liquid_momentum',
       maxResults: 3,
     }));
     getScreenTask.mockRejectedValueOnce(Object.assign(new Error('timeout of 30000ms exceeded'), {
@@ -1282,7 +1272,7 @@ describe('StockScreeningPage', () => {
 
     await waitFor(() => expect(getScreenTask).toHaveBeenCalledTimes(1));
     expect(await screen.findByText('选股任务仍在后台运行，状态轮询暂时超时，将自动重试。')).toBeInTheDocument();
-    expect(screen.getByText('选股运行中')).toBeInTheDocument();
+    expect(await screen.findByText('选股运行中')).toBeInTheDocument();
     expect(screen.queryByText(/连接上游服务超时/)).not.toBeInTheDocument();
     expect(window.sessionStorage.getItem('dsa.screening.activeScreenTask.v1')).toContain('screen-task-1');
   });

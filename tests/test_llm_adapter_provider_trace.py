@@ -192,12 +192,17 @@ def test_convert_messages_sanitizes_nan_and_infinity_in_tool_content() -> None:
         "count": 3,
     }
     original = copy.deepcopy(content)
+    # Tool results are only forwarded when they answer a preceding assistant
+    # tool call (orphans are dropped for Gemini-style providers).
     messages = [
+        {"role": "assistant", "content": None, "tool_calls": [
+            {"id": "call_1", "name": "quote", "arguments": {"code": "AAPL"}}
+        ]},
         {"role": "tool", "tool_call_id": "call_1", "content": content},
     ]
 
     converted = adapter._convert_messages(messages)
-    raw = converted[0]["content"]
+    raw = converted[-1]["content"]
 
     # Must be strict RFC 8259 JSON: no bare NaN/Infinity tokens survive.
     parsed = json.loads(raw, parse_constant=_reject_nonfinite_json_constant)

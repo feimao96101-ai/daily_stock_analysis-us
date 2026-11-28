@@ -767,10 +767,8 @@ class LLMToolAdapter:
                 continue
 
         suffix = " (rate-limit encountered during fallback)" if hit_rate_limit else ""
-        error_msg = f"All LLM models failed{suffix}."
-        if isinstance(last_error, _resolve_litellm_exception("ContextWindowExceededError")):
-            error_msg += " The model context window exceeded its limit."
-        logger.error("Agent LLM fallback exhausted. Error type: %s", type(last_error).__name__)
+        error_msg = f"All LLM models failed{suffix}. Last error: {last_error}"
+        logger.error(error_msg)
         return LLMResponse(content=error_msg, provider="error")
 
     @staticmethod

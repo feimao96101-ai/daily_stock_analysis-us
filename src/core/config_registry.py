@@ -71,6 +71,12 @@ _CATEGORY_DEFINITIONS: List[Dict[str, Any]] = [
 ]
 
 WEB_SETTINGS_HIDDEN_FROM_UI = {
+    # [美股定制] Alpaca trading credentials for the local manual-trading page are
+    # read from .env only and must never be editable from the Web settings UI.
+    "DSA_ALPACA_PAPER_KEY_ID",
+    "DSA_ALPACA_PAPER_SECRET_KEY",
+    "DSA_ALPACA_LIVE_KEY_ID",
+    "DSA_ALPACA_LIVE_SECRET_KEY",
     # Optional FXMacroData authorization is read from the process environment
     # when a tool runs; it is not a Web settings or model-input field.
     "FXMACRODATA_API_KEY",

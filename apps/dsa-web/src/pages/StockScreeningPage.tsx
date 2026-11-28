@@ -1880,7 +1880,8 @@ const StockScreeningPage: React.FC = () => {
                   value: item.id,
                   label: item.name || item.title || item.id,
                 })),
-                // [美股定制] 隐藏"自定义策略…"选项；原: { value: CUSTOM_STRATEGY_OPTION_VALUE, label: copy.customStrategyOption },
+                // [美股定制] "自定义策略…"平时隐藏，仅当前策略不在列表中（如恢复旧历史记录）时出现，避免下拉框空白。
+                ...(selectedStrategy ? [] : [{ value: CUSTOM_STRATEGY_OPTION_VALUE, label: copy.customStrategyOption }]),
               ]}
               onChange={(value) =>
                 handleStrategyChange(

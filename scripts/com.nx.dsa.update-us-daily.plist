@@ -1,0 +1,29 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<!-- [美股定制] 每日 22:07（本机时间，太平洋）= 美东 01:07 增量更新美股日线；睡眠错过会在唤醒后补跑。 -->
+<plist version="1.0">
+<dict>
+  <key>Label</key>
+  <string>com.nx.dsa.update-us-daily</string>
+  <key>ProgramArguments</key>
+  <array>
+    <string>/Users/feimao/daily_stock_analysis/.venv/bin/python</string>
+    <string>/Users/feimao/daily_stock_analysis/scripts/update_us_daily.py</string>
+  </array>
+  <key>WorkingDirectory</key>
+  <string>/Users/feimao/daily_stock_analysis</string>
+  <key>StartCalendarInterval</key>
+  <dict>
+    <key>Hour</key>
+    <integer>22</integer>
+    <key>Minute</key>
+    <integer>7</integer>
+  </dict>
+  <key>RunAtLoad</key>
+  <true/>
+  <key>StandardOutPath</key>
+  <string>/Users/feimao/daily_stock_analysis/data/us_daily/launchd.log</string>
+  <key>StandardErrorPath</key>
+  <string>/Users/feimao/daily_stock_analysis/data/us_daily/launchd.log</string>
+</dict>
+</plist>

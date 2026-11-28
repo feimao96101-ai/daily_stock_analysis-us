@@ -470,8 +470,13 @@ describe('HomePage', () => {
     expect(await screen.findByText('大盘复盘摘要')).toBeInTheDocument();
   });
 
-  it('treats timezone-less stock-bar timestamps as Shanghai local time for watchlist pending state', async () => {
-    const todayInShanghai = new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Shanghai' }).format(new Date());
+  it('treats timezone-less stock-bar timestamps as browser-local time for watchlist pending state', async () => {
+    // [美股定制] Offset-less server timestamps are browser-local (server runs on this machine).
+    // Render "21:30 New York time today" as a local, offset-less string so the test holds in any TZ.
+    const todayInNewYork = new Intl.DateTimeFormat('en-CA', { timeZone: 'America/New_York' }).format(new Date());
+    const instant = new Date(`${todayInNewYork}T21:30:00-05:00`);
+    const pad = (value: number) => String(value).padStart(2, '0');
+    const localNoOffset = `${instant.getFullYear()}-${pad(instant.getMonth() + 1)}-${pad(instant.getDate())}T${pad(instant.getHours())}:${pad(instant.getMinutes())}:00`;
     vi.mocked(systemConfigApi.getWatchlist).mockResolvedValue(['600519']);
     vi.mocked(historyApi.getStockBarList).mockResolvedValue({
       total: 1,
@@ -483,7 +488,7 @@ describe('HomePage', () => {
         sentimentScore: 72,
         operationAdvice: '观察',
         analysisCount: 2,
-        lastAnalysisTime: `${todayInShanghai}T23:30:00`,
+        lastAnalysisTime: localNoOffset,
       }],
     });
     vi.mocked(historyApi.getList).mockResolvedValue({
@@ -1135,7 +1140,7 @@ describe('HomePage', () => {
   });
 
   it('falls back to watchlist history lookup when watchlist code is outside stock-bar window', async () => {
-    const todayInShanghai = new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Shanghai' }).format(new Date());
+    const todayInNewYork = new Intl.DateTimeFormat('en-CA', { timeZone: 'America/New_York' }).format(new Date());
     vi.mocked(systemConfigApi.getWatchlist).mockResolvedValue(['AAPL']);
     vi.mocked(historyApi.getStockBarList).mockResolvedValue({
       total: 1,
@@ -1147,7 +1152,7 @@ describe('HomePage', () => {
         sentimentScore: 72,
         operationAdvice: '观察',
         analysisCount: 2,
-        lastAnalysisTime: `${todayInShanghai}T22:00:00`,
+        lastAnalysisTime: `${todayInNewYork}T22:00:00-05:00`,
       }],
     });
     vi.mocked(historyApi.getList).mockImplementation((params: { stockCode?: string } = {}) => {
@@ -1164,7 +1169,7 @@ describe('HomePage', () => {
             reportType: 'detailed' as const,
             sentimentScore: 68,
             operationAdvice: '中性',
-            createdAt: `${todayInShanghai}T09:20:00`,
+            createdAt: `${todayInNewYork}T09:20:00-05:00`,
           }],
         });
       }
@@ -1189,7 +1194,7 @@ describe('HomePage', () => {
             reportType: 'detailed' as const,
             sentimentScore: 68,
             operationAdvice: '中性',
-            createdAt: `${todayInShanghai}T09:20:00`,
+            createdAt: `${todayInNewYork}T09:20:00-05:00`,
           }],
         });
       }
@@ -1294,7 +1299,7 @@ describe('HomePage', () => {
   });
 
   it('keeps pending watchlist submission disabled while fallback history lookup is unresolved', async () => {
-    const todayInShanghai = new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Shanghai' }).format(new Date());
+    const todayInNewYork = new Intl.DateTimeFormat('en-CA', { timeZone: 'America/New_York' }).format(new Date());
     let resolveAaplHistory!: (response: Awaited<ReturnType<typeof historyApi.getList>>) => void;
     const aaplHistoryPromise = new Promise<Awaited<ReturnType<typeof historyApi.getList>>>((resolve) => {
       resolveAaplHistory = resolve;
@@ -1311,7 +1316,7 @@ describe('HomePage', () => {
         sentimentScore: 72,
         operationAdvice: '观察',
         analysisCount: 2,
-        lastAnalysisTime: `${todayInShanghai}T22:00:00`,
+        lastAnalysisTime: `${todayInNewYork}T22:00:00-05:00`,
       }],
     });
     vi.mocked(historyApi.getList).mockImplementation((params: { stockCode?: string; limit?: number } = {}) => {
@@ -1361,7 +1366,7 @@ describe('HomePage', () => {
           reportType: 'detailed',
           sentimentScore: 68,
           operationAdvice: '中性',
-          createdAt: `${todayInShanghai}T09:20:00`,
+          createdAt: `${todayInNewYork}T09:20:00-05:00`,
         }],
       });
       await aaplHistoryPromise;
@@ -1370,7 +1375,7 @@ describe('HomePage', () => {
   });
 
   it('does not show no-detail feedback while watchlist fallback history lookup is still pending', async () => {
-    const todayInShanghai = new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Shanghai' }).format(new Date());
+    const todayInNewYork = new Intl.DateTimeFormat('en-CA', { timeZone: 'America/New_York' }).format(new Date());
     let resolveAaplHistory!: (response: Awaited<ReturnType<typeof historyApi.getList>>) => void;
     const aaplHistoryPromise = new Promise<Awaited<ReturnType<typeof historyApi.getList>>>((resolve) => {
       resolveAaplHistory = resolve;
@@ -1387,7 +1392,7 @@ describe('HomePage', () => {
         sentimentScore: 72,
         operationAdvice: '观察',
         analysisCount: 2,
-        lastAnalysisTime: `${todayInShanghai}T22:00:00`,
+        lastAnalysisTime: `${todayInNewYork}T22:00:00-05:00`,
       }],
     });
     vi.mocked(historyApi.getList).mockImplementation((params: { stockCode?: string; limit?: number } = {}) => {
@@ -1410,7 +1415,7 @@ describe('HomePage', () => {
         stockName: 'Apple',
         reportType: 'detailed',
         reportLanguage: 'zh',
-        createdAt: `${todayInShanghai}T09:20:00`,
+        createdAt: `${todayInNewYork}T09:20:00-05:00`,
       },
       summary: {
         analysisSummary: 'Apple 分析摘要',
@@ -1454,7 +1459,7 @@ describe('HomePage', () => {
           reportType: 'detailed',
           sentimentScore: 68,
           operationAdvice: '中性',
-          createdAt: `${todayInShanghai}T09:20:00`,
+          createdAt: `${todayInNewYork}T09:20:00-05:00`,
         }],
       });
       await aaplHistoryPromise;
@@ -1525,7 +1530,7 @@ describe('HomePage', () => {
   });
 
   it('does not show no-detail feedback while a failed stock-bar refresh still has a pending fallback detail lookup', async () => {
-    const todayInShanghai = new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Shanghai' }).format(new Date());
+    const todayInNewYork = new Intl.DateTimeFormat('en-CA', { timeZone: 'America/New_York' }).format(new Date());
     let resolveAaplHistory!: (response: Awaited<ReturnType<typeof historyApi.getList>>) => void;
     const aaplHistoryPromise = new Promise<Awaited<ReturnType<typeof historyApi.getList>>>((resolve) => {
       resolveAaplHistory = resolve;
@@ -1553,7 +1558,7 @@ describe('HomePage', () => {
         stockName: 'Apple',
         reportType: 'detailed',
         reportLanguage: 'zh',
-        createdAt: `${todayInShanghai}T09:20:00`,
+        createdAt: `${todayInNewYork}T09:20:00-05:00`,
       },
       summary: {
         analysisSummary: 'Apple 分析摘要',
@@ -1596,7 +1601,7 @@ describe('HomePage', () => {
           reportType: 'detailed',
           sentimentScore: 68,
           operationAdvice: '中性',
-          createdAt: `${todayInShanghai}T09:20:00`,
+          createdAt: `${todayInNewYork}T09:20:00-05:00`,
         }],
       });
       await aaplHistoryPromise;
@@ -1752,10 +1757,10 @@ describe('HomePage', () => {
   });
 
   it('loads the Today ranking from paginated history instead of the capped stock bar', async () => {
-    const todayInShanghai = new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Shanghai' }).format(new Date());
-    const rangeStart = new Date(`${todayInShanghai}T12:00:00Z`);
+    const todayInNewYork = new Intl.DateTimeFormat('en-CA', { timeZone: 'America/New_York' }).format(new Date());
+    const rangeStart = new Date(`${todayInNewYork}T12:00:00Z`);
     rangeStart.setUTCDate(rangeStart.getUTCDate() - 1);
-    const rangeEnd = new Date(`${todayInShanghai}T12:00:00Z`);
+    const rangeEnd = new Date(`${todayInNewYork}T12:00:00Z`);
     rangeEnd.setUTCDate(rangeEnd.getUTCDate() + 1);
     const startDate = rangeStart.toISOString().slice(0, 10);
     const endDate = rangeEnd.toISOString().slice(0, 10);
@@ -1769,7 +1774,7 @@ describe('HomePage', () => {
         sentimentScore: 72,
         operationAdvice: '观察',
         analysisCount: 2,
-        lastAnalysisTime: `${todayInShanghai}T10:00:00`,
+        lastAnalysisTime: `${todayInNewYork}T10:00:00-05:00`,
       }],
     });
     vi.mocked(historyApi.getList).mockImplementation((params: {
@@ -1793,7 +1798,7 @@ describe('HomePage', () => {
               reportType: 'detailed' as const,
               sentimentScore: index === 0 ? 61 : 50,
               operationAdvice: '观察',
-              createdAt: `${todayInShanghai}T09:${String(index % 60).padStart(2, '0')}:00`,
+              createdAt: `${todayInNewYork}T09:${String(index % 60).padStart(2, '0')}:00-05:00`,
             })),
           });
         }
@@ -1810,7 +1815,7 @@ describe('HomePage', () => {
             reportType: 'detailed' as const,
             sentimentScore: 93,
             operationAdvice: '买入',
-            createdAt: `${todayInShanghai}T11:00:00`,
+            createdAt: `${todayInNewYork}T11:00:00-05:00`,
           }],
         });
       }
@@ -2083,10 +2088,10 @@ describe('HomePage', () => {
   });
 
   it('shows an error instead of capped stock-bar fallback when Today ranking load fails', async () => {
-    const todayInShanghai = new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Shanghai' }).format(new Date());
-    const rangeStart = new Date(`${todayInShanghai}T12:00:00Z`);
+    const todayInNewYork = new Intl.DateTimeFormat('en-CA', { timeZone: 'America/New_York' }).format(new Date());
+    const rangeStart = new Date(`${todayInNewYork}T12:00:00Z`);
     rangeStart.setUTCDate(rangeStart.getUTCDate() - 1);
-    const rangeEnd = new Date(`${todayInShanghai}T12:00:00Z`);
+    const rangeEnd = new Date(`${todayInNewYork}T12:00:00Z`);
     rangeEnd.setUTCDate(rangeEnd.getUTCDate() + 1);
     const startDate = rangeStart.toISOString().slice(0, 10);
     const endDate = rangeEnd.toISOString().slice(0, 10);
@@ -2100,7 +2105,7 @@ describe('HomePage', () => {
         sentimentScore: 72,
         operationAdvice: '观察',
         analysisCount: 2,
-        lastAnalysisTime: `${todayInShanghai}T10:00:00`,
+        lastAnalysisTime: `${todayInNewYork}T10:00:00-05:00`,
       }],
     });
     vi.mocked(historyApi.getList).mockImplementation((params: { startDate?: string; endDate?: string } = {}) => {
@@ -2129,10 +2134,10 @@ describe('HomePage', () => {
   });
 
   it('refreshes the Today ranking after a stock analysis task completes', async () => {
-    const todayInShanghai = new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Shanghai' }).format(new Date());
-    const rangeStart = new Date(`${todayInShanghai}T12:00:00Z`);
+    const todayInNewYork = new Intl.DateTimeFormat('en-CA', { timeZone: 'America/New_York' }).format(new Date());
+    const rangeStart = new Date(`${todayInNewYork}T12:00:00Z`);
     rangeStart.setUTCDate(rangeStart.getUTCDate() - 1);
-    const rangeEnd = new Date(`${todayInShanghai}T12:00:00Z`);
+    const rangeEnd = new Date(`${todayInNewYork}T12:00:00Z`);
     rangeEnd.setUTCDate(rangeEnd.getUTCDate() + 1);
     const startDate = rangeStart.toISOString().slice(0, 10);
     const endDate = rangeEnd.toISOString().slice(0, 10);
@@ -2147,7 +2152,7 @@ describe('HomePage', () => {
         sentimentScore: taskCompleted ? 93 : 72,
         operationAdvice: taskCompleted ? '买入' : '观察',
         analysisCount: 1,
-        lastAnalysisTime: `${todayInShanghai}T${taskCompleted ? '11' : '10'}:00:00`,
+        lastAnalysisTime: `${todayInNewYork}T${taskCompleted ? '11' : '10'}:00:00-05:00`,
       }],
     }));
     vi.mocked(historyApi.getList).mockImplementation((params: {
@@ -2169,7 +2174,7 @@ describe('HomePage', () => {
             reportType: 'detailed' as const,
             sentimentScore: taskCompleted ? 93 : 72,
             operationAdvice: taskCompleted ? '买入' : '观察',
-            createdAt: `${todayInShanghai}T${taskCompleted ? '11' : '10'}:00:00`,
+            createdAt: `${todayInNewYork}T${taskCompleted ? '11' : '10'}:00:00-05:00`,
           }],
         });
       }
@@ -2202,8 +2207,8 @@ describe('HomePage', () => {
         status: 'completed',
         progress: 100,
         reportType: 'detailed',
-        createdAt: `${todayInShanghai}T10:59:00`,
-        completedAt: `${todayInShanghai}T11:00:00`,
+        createdAt: `${todayInNewYork}T10:59:00-05:00`,
+        completedAt: `${todayInNewYork}T11:00:00-05:00`,
       });
     });
 
@@ -2212,7 +2217,7 @@ describe('HomePage', () => {
   });
 
   it('refreshes the Today ranking when the dashboard becomes visible', async () => {
-    const todayInShanghai = new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Shanghai' }).format(new Date());
+    const todayInNewYork = new Intl.DateTimeFormat('en-CA', { timeZone: 'America/New_York' }).format(new Date());
     let refreshed = false;
     vi.mocked(historyApi.getList).mockImplementation((params: { startDate?: string } = {}) => {
       if (params.startDate) {
@@ -2228,7 +2233,7 @@ describe('HomePage', () => {
             reportType: 'detailed' as const,
             sentimentScore: refreshed ? 93 : 72,
             operationAdvice: refreshed ? '买入' : '观察',
-            createdAt: `${todayInShanghai}T10:00:00`,
+            createdAt: `${todayInNewYork}T10:00:00-05:00`,
           }],
         });
       }

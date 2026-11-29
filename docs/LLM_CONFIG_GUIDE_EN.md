@@ -1,12 +1,30 @@
 # LLM Configuration Guide
 
-> **Platform boundary (2026-11-08):** Gemini API and Vertex AI have different model lifecycles. The Vertex AI `gemini-3.6-flash` placeholder is an input example; [Google Cloud documents](https://docs.cloud.google.com/gemini-enterprise-agent-platform/models/gemini/3-6-flash) retirement on 2026-11-19 for that platform. Confirm model availability for your project and region; Gemini API validation does not validate Vertex AI. A DeepSeek key alone infers `deepseek/deepseek-v4-flash`; explicit models and higher-priority configuration still take precedence.
+> **Platform boundary (2026-11-08):** Gemini API and Vertex AI have different model lifecycles. The Vertex AI `gemini-3.6-flash` placeholder is an input example; [Google Cloud documents](https://docs.cloud.google.com/gemini-enterprise-agent-platform/models/gemini/3-6-flash) retirement on 2026-11-19 for that platform. Confirm model availability for your project and region; Gemini API validation does not validate Vertex AI. A DeepSeek key alone infers `deepseek/deepseek-flash` (legacy alias `deepseek-v4-flash` remains accepted temporarily for compatibility); explicit models and higher-priority configuration still take precedence.
 
 Welcome! Whether you are a beginner newly exposed to AI or a veteran skilled with various APIs, this guide will help you set up Large Language Models (LLMs) quickly.
 
-This project exposes a unified AI model access flow that supports official APIs, OpenAI-compatible platforms, and local models. Under the hood it is powered by [LiteLLM](https://docs.litellm.ai/), but most users only need to think in terms of picking a provider, adding an API key, and optionally choosing a primary model or channels. To cater to different experience levels, we provide a three-tier configuration hierarchy. Choose the method that fits you best.
+This project provides a unified AI model setup for official APIs, arbitrary third-party relays (One-API / New-API / proxies), and local models (Ollama / vLLM / LM Studio). By default it uses the native 4-protocol HTTPX + SSE transport (`LLM_TRANSPORT_MODE=auto`, delegating cloud-IAM providers to [LiteLLM](https://docs.litellm.ai/), with instant env-only rollback via `LLM_TRANSPORT_MODE=litellm`).
 
-If you are choosing a concrete provider, setting up GitHub Actions Secrets / Variables, troubleshooting a `details.reason` error, or rolling back an LLM configuration, start with the [Provider Configuration Guide](./llm-providers.md). It is the maintained reference for provider presets, Actions variable mapping, runtime capability-check boundaries, and common error handling.
+If you are choosing a concrete provider, setting up GitHub Actions Secrets / Variables, troubleshooting a `details.reason` / `details.hint_code` error, or rolling back an LLM configuration, start with the [Provider Configuration Guide](./llm-providers.md). For the native 4-protocol HTTPX + SSE transport engine and env-only `LLM_TRANSPORT_MODE=auto|litellm|native` switch (default `auto`), see [Native HTTPX Transport](./llm-native-transport.md).
+
+## 3-Line Quick Start (Start Here)
+
+- **Any Third-Party Relay / One-API / New-API / Proxy (3 lines; paste raw model IDs directly without an `openai/` prefix):**
+
+```env
+OPENAI_BASE_URL=https://your-relay.example.com/v1
+OPENAI_API_KEY=sk-your-key
+OPENAI_MODEL=claude-sonnet-4-6   # or gpt-4o-mini, Qwen/Qwen3-235B
+```
+
+- **Official Provider (1 line):**
+
+```env
+DEEPSEEK_API_KEY=sk-xxx          # or GEMINI_API_KEY= / ANTHROPIC_API_KEY= / OPENAI_API_KEY= / MODELFLARE_KEY=
+```
+
+- **Web Settings UI:** Open **Settings → AI Model**, choose a provider preset in **Quick Add Channel**, fill in your Base URL (for custom relays / local servers), API key, and models, then click **Test Connection** to verify.
 
 ---
 
@@ -119,8 +137,8 @@ LITELLM_MODEL=openai/deepseek-ai/DeepSeek-V3
 # Fill in the API Key requested from the official DeepSeek platform
 DEEPSEEK_API_KEY=sk-xxxxxxxxxxxxxxxx
 ```
-*With only this line, the system defaults to `deepseek/deepseek-v4-flash`.*
-DeepSeek announced the shutdown of `deepseek-chat` / `deepseek-reasoner` on 2026/07/24; please migrate old configs. New configs should migrate through the Web quick channel or explicitly set `LITELLM_MODEL=deepseek/deepseek-v4-flash` for `deepseek-v4-flash` / `deepseek-v4-pro`.
+*With only this line, the system defaults to `deepseek/deepseek-flash` (legacy alias `deepseek/deepseek-v4-flash` remains accepted temporarily for compatibility).*
+DeepSeek announced the shutdown of `deepseek-chat` / `deepseek-reasoner` on 2026/07/24; please migrate old configs. New configs should migrate through the Web quick channel or explicitly set `LITELLM_MODEL=deepseek/deepseek-flash` for `deepseek-flash` / `deepseek-v4-pro`.
 
 ### Example 3: Using the Free Gemini API
 ```env
@@ -262,7 +280,7 @@ LLM_CHANNELS=deepseek,aihubmix
 # 2. Channel 1: Configure Official DeepSeek
 LLM_DEEPSEEK_BASE_URL=https://api.deepseek.com
 LLM_DEEPSEEK_API_KEY=sk-1111111111111
-LLM_DEEPSEEK_MODELS=deepseek-v4-flash,deepseek-v4-pro
+LLM_DEEPSEEK_MODELS=deepseek-flash,deepseek-v4-pro
 
 # 3. Channel 2: Configure a common relay/proxy API
 LLM_AIHUBMIX_BASE_URL=https://api.aihubmix.com/v1
@@ -271,7 +289,7 @@ LLM_AIHUBMIX_MODELS=gpt-6.1-sol,claude-sonnet-4-6
 
 # 4. [Key Step] Specify the primary model and fallback list
 # Set your primary model:
-LITELLM_MODEL=deepseek/deepseek-v4-flash
+LITELLM_MODEL=deepseek/deepseek-flash
 # Optional: set an Agent-only primary model (empty = inherit the primary model)
 AGENT_LITELLM_MODEL=deepseek/deepseek-v4-pro
 # If the primary model crashes, try these fallbacks sequentially:
@@ -305,8 +323,7 @@ LITELLM_MODEL=openai/hermes-agent
 
 ### MiniMax Model Naming in Channel Mode
 
-- For the official OpenAI-compatible MiniMax channel, use `MiniMax-M3.1-Flash,MiniMax-M3`. Explicit saved provider-prefixed IDs such as `minimax/MiniMax-M3.1-Flash` remain supported.
-- The Web settings page now keeps that value unchanged in Primary, Agent Primary, Fallback, and Vision selectors instead of rewriting it to `openai/minimax/<model-name>`.
+- For the official OpenAI-compatible MiniMax channel (`https://api.minimax.io/v1`), use `MiniMax-M3.1-Flash,MiniMax-M3`. Explicit saved provider-prefixed IDs such as `minimax/MiniMax-M3.1-Flash` remain supported and keep their canonical route unchanged on the official MiniMax host instead of being rewritten to `openai/minimax/<model-name>`. (Generic third-party relays with explicit `PROTOCOL=openai` wrap opaque vendor-prefixed IDs under `openai/`.)
 
 ### Default-Model Ask-Stock / LiteLLM Compatibility Notes
 
@@ -376,7 +393,7 @@ Example `litellm_config.yaml`:
 model_list:
   - model_name: my-smart-model
     litellm_params:
-      model: deepseek/deepseek-v4-flash
+      model: deepseek/deepseek-flash
       api_base: https://api.deepseek.com
       api_key: "os.environ/MY_CUSTOM_SECRET_KEY"  # Fetch from environment vars for security
 

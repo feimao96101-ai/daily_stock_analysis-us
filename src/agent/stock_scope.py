@@ -164,6 +164,16 @@ def _normalize_stock_code(value: Any, registry: Optional[Any] = None) -> str:
     return normalized if isinstance(normalized, str) else str(normalized)
 
 
+def _has_lowercase_ticker_hint(text: str) -> bool:
+    """[美股定制] 中文问句带交易/分析意图词时，小写英文词按美股代码候选处理。"""
+    try:
+        from src.agent.orchestrator import _LOWERCASE_TICKER_HINTS
+
+        return bool(_LOWERCASE_TICKER_HINTS.search(text or ""))
+    except Exception:
+        return False
+
+
 def _is_denied_candidate(candidate: str, text: str = "") -> bool:
     token = candidate.strip().upper()
     if token in _EXCHANGE_TOKEN_CANDIDATES:
@@ -228,6 +238,7 @@ def extract_stock_codes(text: str, registry: Optional[Any] = None) -> List[str]:
         or _STRONG_COMPARE_PATTERN.search(text)
         or _WEAK_COMPARE_HINT_PATTERN.search(text)
         or _CHOICE_COMPARE_PATTERN.search(text)
+        or _has_lowercase_ticker_hint(text)
     ):
         for match in _LOWERCASE_TICKER_PATTERN.finditer(text):
             _append_candidate(candidates, match.group(1), text, registry)
@@ -249,7 +260,8 @@ def extract_stock_code_spans(text: str) -> List[tuple[int, int, str]]:
         if not any(start <= match.start() and match.end() <= end for start, end, _token in matches):
             matches.append((match.start(), match.end(), match.group()))
     if (_SWITCH_PATTERN.search(text or "") or _STRONG_COMPARE_PATTERN.search(text or "")
-            or _WEAK_COMPARE_HINT_PATTERN.search(text or "") or _CHOICE_COMPARE_PATTERN.search(text or "")):
+            or _WEAK_COMPARE_HINT_PATTERN.search(text or "") or _CHOICE_COMPARE_PATTERN.search(text or "")
+            or _has_lowercase_ticker_hint(text or "")):
         for match in _LOWERCASE_TICKER_PATTERN.finditer(text or ""):
             if (_has_ascii_token_boundaries(text, *match.span(1))
                     and not any(start <= match.start(1) and match.end(1) <= end for start, end, _token in matches)):

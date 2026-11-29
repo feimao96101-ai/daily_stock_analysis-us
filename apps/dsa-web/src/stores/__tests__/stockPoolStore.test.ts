@@ -9,7 +9,7 @@ import type {
   TaskInfo,
   TaskListResponse,
 } from '../../types/analysis';
-import { getRecentStartDate, getTodayInShanghai } from '../../utils/format';
+import { getRecentMarketStartDate, getTodayInNewYork } from '../../utils/format';
 import { UI_LANGUAGE_STORAGE_KEY } from '../../utils/uiLanguage';
 import {
   localizeStockPoolDuplicateError,
@@ -277,8 +277,8 @@ describe('stockPoolStore', () => {
     expect(state.stockHistoryItems[0].id).not.toBe(5);
     expect(historyApi.getList).toHaveBeenCalledWith({
       stockCode: '600519',
-      startDate: getRecentStartDate(30),
-      endDate: getTodayInShanghai(),
+      startDate: getRecentMarketStartDate(30),
+      endDate: getTodayInNewYork(),
       page: 1,
       limit: 20,
     });

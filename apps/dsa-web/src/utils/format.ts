@@ -132,6 +132,32 @@ export const getTodayInShanghai = (): string => formatDateInShanghai(new Date())
 export const getRecentStartDate = (days: number): string =>
   shiftDateKey(getTodayInShanghai(), -days);
 
+/**
+ * [美股定制] Formats a Date as YYYY-MM-DD on the US market calendar (America/New_York).
+ */
+export const formatDateInNewYork = (date: Date = new Date()): string => {
+  const parts = new Intl.DateTimeFormat('en-US', {
+    timeZone: 'America/New_York',
+    year: 'numeric',
+    month: '2-digit',
+    day: '2-digit',
+  }).formatToParts(date);
+  const year = parts.find((part) => part.type === 'year')?.value;
+  const month = parts.find((part) => part.type === 'month')?.value;
+  const day = parts.find((part) => part.type === 'day')?.value;
+  if (!year || !month || !day) {
+    throw new RangeError('Unable to format date in America/New_York timezone');
+  }
+  return `${year.padStart(4, '0')}-${month.padStart(2, '0')}-${day.padStart(2, '0')}`;
+};
+
+/** [美股定制] Today's US-market calendar date. */
+export const getTodayInNewYork = (): string => formatDateInNewYork(new Date());
+
+/** [美股定制] The US-market calendar date N days before today. */
+export const getRecentMarketStartDate = (days: number): string =>
+  shiftDateKey(getTodayInNewYork(), -days);
+
 const REPORT_TYPE_LABELS: Record<UiLanguage, Record<string, string>> = {
   zh: {
     simple: '普通',

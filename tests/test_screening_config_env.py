@@ -10,7 +10,10 @@ from src.services.screening.config import Config as ScreeningPipelineConfig
 
 class ScreeningConfigIntEnvTestCase(unittest.TestCase):
     def _from_env(self, env: dict) -> ScreeningPipelineConfig:
-        with patch.dict(os.environ, env, clear=True):
+        # [美股定制] 不读本机 .env，否则本机 LITELLM_MODEL 等会盖过测试里的环境变量
+        with patch.dict(os.environ, env, clear=True), patch(
+            "src.services.screening.config._load_env_file", lambda *a, **k: None
+        ):
             return ScreeningPipelineConfig.from_env()
 
     def test_blank_int_env_uses_default(self) -> None:

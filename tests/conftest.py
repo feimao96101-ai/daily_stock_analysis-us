@@ -5,6 +5,8 @@ from __future__ import annotations
 
 import asyncio
 import concurrent.futures
+import os
+import tempfile
 import time
 import threading
 from collections.abc import Awaitable, Callable
@@ -20,6 +22,15 @@ import starlette.testclient
 from anyio._backends import _asyncio
 
 T = TypeVar("T")
+
+# [美股定制] 测试默认不读仓库根目录下真实的 .env（里面是本机密钥与个人配置，
+# 会让依赖默认值的测试随本机配置变化）。需要特定 .env 的测试自行设置 ENV_FILE。
+if not os.environ.get("ENV_FILE"):
+    _isolated_env = tempfile.NamedTemporaryFile(
+        prefix="dsa-test-", suffix=".env", delete=False
+    )
+    _isolated_env.close()
+    os.environ["ENV_FILE"] = _isolated_env.name
 
 _original_call_soon_threadsafe = asyncio.BaseEventLoop.call_soon_threadsafe
 

@@ -5,7 +5,7 @@ import { createLocalizedParsedApiError, getParsedApiError } from '../api/error';
 import { historyApi } from '../api/history';
 import type { UiLanguage } from '../i18n/uiText';
 import type { AnalysisReport, HistoryItem, HistoryListResponse, ReportLanguage, StockBarItem, StockHistoryFilters, StockHistoryRange, TaskInfo } from '../types/analysis';
-import { getRecentStartDate, getTodayInShanghai, resolveActiveUiLanguage } from '../utils/format';
+import { getRecentMarketStartDate, getTodayInNewYork, resolveActiveUiLanguage } from '../utils/format';
 import { toAssetAwareCodeKey, type AssetAwareAssetType } from '../utils/stockCode';
 import { isObviouslyInvalidStockQuery, looksLikeStockCode, validateStockCode } from '../utils/validation';
 
@@ -240,8 +240,8 @@ const initialState = {
 
 function buildHistoryParams(page: number) {
   return {
-    startDate: getRecentStartDate(30),
-    endDate: getTodayInShanghai(),
+    startDate: getRecentMarketStartDate(30),
+    endDate: getTodayInNewYork(),
     page,
     limit: PAGE_SIZE,
   };
@@ -275,11 +275,11 @@ function buildStockHistoryParams(stockCode: string, page: number, filters: Stock
   }
 
   if (filters.range === '30d') {
-    params.startDate = getRecentStartDate(30);
-    params.endDate = getTodayInShanghai();
+    params.startDate = getRecentMarketStartDate(30);
+    params.endDate = getTodayInNewYork();
   } else if (filters.range === '90d') {
-    params.startDate = getRecentStartDate(90);
-    params.endDate = getTodayInShanghai();
+    params.startDate = getRecentMarketStartDate(90);
+    params.endDate = getTodayInNewYork();
   }
 
   return params;
@@ -421,8 +421,8 @@ function isDateInHistoryRange(createdAt: string | undefined, range: StockHistory
   }
 
   const reportDate = createdAt.slice(0, 10);
-  const startDate = range === '30d' ? getRecentStartDate(30) : getRecentStartDate(90);
-  const endDate = getTodayInShanghai();
+  const startDate = range === '30d' ? getRecentMarketStartDate(30) : getRecentMarketStartDate(90);
+  const endDate = getTodayInNewYork();
 
   return reportDate >= startDate && reportDate <= endDate;
 }
@@ -1156,8 +1156,8 @@ export const useStockPoolStore = create<StockPoolState>((set, get) => ({
     set({ isLoadingStockBar: true });
     try {
       const response = await historyApi.getStockBarList({
-        startDate: getRecentStartDate(90),
-        endDate: getTodayInShanghai(),
+        startDate: getRecentMarketStartDate(90),
+        endDate: getTodayInNewYork(),
       });
       if (requestSeq !== stockBarRequestSeq) {
         return;
@@ -1180,8 +1180,8 @@ export const useStockPoolStore = create<StockPoolState>((set, get) => ({
     set({ isLoadingStockBar: true });
     try {
       const response = await historyApi.getStockBarList({
-        startDate: getRecentStartDate(90),
-        endDate: getTodayInShanghai(),
+        startDate: getRecentMarketStartDate(90),
+        endDate: getTodayInNewYork(),
       });
       if (requestSeq !== stockBarRequestSeq) {
         return;

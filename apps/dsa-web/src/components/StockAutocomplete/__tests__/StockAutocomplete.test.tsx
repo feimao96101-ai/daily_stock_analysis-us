@@ -18,6 +18,7 @@ let stockIndexHookImpl: () => {
 };
 
 let useRealAutocomplete = false;
+let lastAutocompleteIndex: StockIndexItem[] = [];
 let autocompleteHookImpl: () => UseAutocompleteResult;
 
 // Mock the hooks
@@ -28,8 +29,10 @@ vi.mock('../../../hooks/useStockIndex', () => ({
 vi.mock('../../../hooks/useAutocomplete', async (importOriginal) => {
   const actual = await importOriginal<typeof import('../../../hooks/useAutocomplete')>();
   return {
-    useAutocomplete: (index: StockIndexItem[]) =>
-      (useRealAutocomplete ? actual.useAutocomplete(index) : autocompleteHookImpl()),
+    useAutocomplete: (index: StockIndexItem[]) => {
+      lastAutocompleteIndex = index;
+      return useRealAutocomplete ? actual.useAutocomplete(index) : autocompleteHookImpl();
+    },
   };
 });
 
@@ -131,6 +134,17 @@ describe('StockAutocomplete', () => {
       runtimeFallback: false,
       error: null,
     });
+  });
+
+  it('only searches the requested markets when markets is set', () => {
+    const usItem: StockIndexItem = { ...mockIndex[0], canonicalCode: 'NVDA', displayCode: 'NVDA', nameZh: 'NVIDIA', market: 'US' };
+    stockIndexHookImpl = () => ({ index: [...mockIndex, usItem], loading: false, fallback: false, error: null, loaded: true });
+
+    const { rerender } = render(<StockAutocomplete value="" onChange={mockOnChange} onSubmit={mockOnSubmit} markets={['US']} />);
+    expect(lastAutocompleteIndex.map((item) => item.market)).toEqual(['US']);
+
+    rerender(<StockAutocomplete value="" onChange={mockOnChange} onSubmit={mockOnSubmit} />);
+    expect(lastAutocompleteIndex.map((item) => item.market)).toEqual(['CN', 'US']);
   });
 
   it('renders the input element', () => {

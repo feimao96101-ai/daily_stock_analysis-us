@@ -30,6 +30,11 @@ import {
 } from '../../locales/featureText';
 import { validateStockCode } from '../../utils/validation';
 import { Button, Card, Checkbox, Input, Select } from '../common';
+import { StockAutocomplete } from '../StockAutocomplete/StockAutocomplete';
+
+// [美股定制] US-only: symbol search suggests US tickers, market rules target the US market.
+const US_ONLY_MARKETS = ['US'] as const;
+const US_MARKET_REGION: MarketRegion = 'us';
 
 const SYMBOL_ALERT_TYPE_OPTIONS = [
   { value: 'price_cross', label: '价格突破' },
@@ -131,7 +136,7 @@ export const AlertRuleForm: React.FC<AlertRuleFormProps> = ({ onSubmit, isSubmit
   const [targetScope, setTargetScope] = useState<AlertTargetScope>('single_symbol');
   const [target, setTarget] = useState('');
   const [portfolioTarget, setPortfolioTarget] = useState('all');
-  const [marketRegion, setMarketRegion] = useState<MarketRegion>('cn');
+  const [marketRegion, setMarketRegion] = useState<MarketRegion>(US_MARKET_REGION);
   const [accounts, setAccounts] = useState<PortfolioAccountItem[]>([]);
   const [accountsError, setAccountsError] = useState<string | null>(null);
   const [alertType, setAlertType] = useState<AlertType>('price_cross');
@@ -363,7 +368,7 @@ export const AlertRuleForm: React.FC<AlertRuleFormProps> = ({ onSubmit, isSubmit
     setTargetScope(nextScope);
     setAlertType(nextType);
     setPortfolioTarget('all');
-    setMarketRegion('cn');
+    setMarketRegion(US_MARKET_REGION);
     resetParameters(nextType);
     setFormError(null);
   };
@@ -403,7 +408,7 @@ export const AlertRuleForm: React.FC<AlertRuleFormProps> = ({ onSubmit, isSubmit
     setName('');
     setTarget('');
     setPortfolioTarget('all');
-    setMarketRegion('cn');
+    setMarketRegion(US_MARKET_REGION);
     setPrice('');
     setChangePct('');
     setMultiplier('');
@@ -424,13 +429,18 @@ export const AlertRuleForm: React.FC<AlertRuleFormProps> = ({ onSubmit, isSubmit
   const renderTargetControl = () => {
     if (targetScope === 'single_symbol') {
       return (
-        <Input
-          label={text.targetCode}
-          value={target}
-          onChange={(event) => setTarget(event.target.value)}
-          placeholder="600519 / AAPL / hk00700"
-          disabled={isSubmitting}
-        />
+        <div className="flex flex-col">
+          <span className="mb-2 text-sm font-medium text-foreground">{text.targetCode}</span>
+          <StockAutocomplete
+            value={target}
+            onChange={setTarget}
+            onSubmit={(code) => setTarget(code)}
+            placeholder="NVDA / AAPL / MSFT"
+            ariaLabel={text.targetCode}
+            disabled={isSubmitting}
+            markets={[...US_ONLY_MARKETS]}
+          />
+        </div>
       );
     }
     if (targetScope === 'watchlist') {
@@ -448,7 +458,7 @@ export const AlertRuleForm: React.FC<AlertRuleFormProps> = ({ onSubmit, isSubmit
         <Select
           label={text.marketRegion}
           value={marketRegion}
-          options={ALERT_MARKET_REGION_OPTIONS[language]}
+          options={ALERT_MARKET_REGION_OPTIONS[language].filter((option) => option.value === US_MARKET_REGION)}
           disabled={isSubmitting}
           onChange={(value) => setMarketRegion(value as MarketRegion)}
         />

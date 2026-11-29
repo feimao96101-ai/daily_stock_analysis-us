@@ -234,14 +234,15 @@ describe('AlertRuleForm', () => {
     expect(screen.queryByText('组合回撤')).not.toBeInTheDocument();
   });
 
-  it('keeps JP/KR out of market light options in Chinese UI mode', () => {
+  it('offers only the US market for market light rules in Chinese UI mode', () => {
     render(<AlertRuleForm onSubmit={onSubmit} />);
 
     fireEvent.change(screen.getByLabelText('目标范围'), { target: { value: 'market' } });
 
-    expect(screen.getByRole('option', { name: 'A 股（cn）' })).toBeInTheDocument();
-    expect(screen.getByRole('option', { name: '港股（hk）' })).toBeInTheDocument();
+    // [美股定制] Market rules are US-only.
     expect(screen.getByRole('option', { name: '美股（us）' })).toBeInTheDocument();
+    expect(screen.queryByRole('option', { name: 'A 股（cn）' })).not.toBeInTheDocument();
+    expect(screen.queryByRole('option', { name: '港股（hk）' })).not.toBeInTheDocument();
     expect(screen.queryByRole('option', { name: '日股（jp）' })).not.toBeInTheDocument();
     expect(screen.queryByRole('option', { name: '韩股（kr）' })).not.toBeInTheDocument();
   });
@@ -250,32 +251,33 @@ describe('AlertRuleForm', () => {
     render(<AlertRuleForm onSubmit={onSubmit} />);
 
     fireEvent.change(screen.getByLabelText('目标范围'), { target: { value: 'market' } });
-    expect(screen.getByRole('option', { name: 'A 股（cn）' })).toBeInTheDocument();
-    expect(screen.getByRole('option', { name: '港股（hk）' })).toBeInTheDocument();
+    // [美股定制] Market rules are US-only.
     expect(screen.getByRole('option', { name: '美股（us）' })).toBeInTheDocument();
+    expect(screen.queryByRole('option', { name: 'A 股（cn）' })).not.toBeInTheDocument();
+    expect(screen.queryByRole('option', { name: '港股（hk）' })).not.toBeInTheDocument();
     expect(screen.queryByRole('option', { name: '日股（jp）' })).not.toBeInTheDocument();
     expect(screen.queryByRole('option', { name: '韩股（kr）' })).not.toBeInTheDocument();
-    fireEvent.change(screen.getByLabelText('市场区域'), { target: { value: 'hk' } });
+    expect(screen.getByLabelText('市场区域')).toHaveValue('us');
     fireEvent.click(screen.getByRole('button', { name: '创建规则' }));
 
     await waitFor(() => {
       expect(onSubmit).toHaveBeenCalledWith(expect.objectContaining({
         targetScope: 'market',
-        target: 'hk',
+        target: 'us',
         alertType: 'market_light_status',
         parameters: { statuses: ['red', 'yellow'] },
       }));
     });
   });
 
-  it('keeps JP/KR out of market light options in English UI mode', () => {
+  it('offers only the US market for market light rules in English UI mode', () => {
     renderEnglishForm();
 
     fireEvent.change(screen.getByLabelText('Target scope'), { target: { value: 'market' } });
 
-    expect(screen.getByRole('option', { name: 'A-shares (cn)' })).toBeInTheDocument();
-    expect(screen.getByRole('option', { name: 'Hong Kong (hk)' })).toBeInTheDocument();
     expect(screen.getByRole('option', { name: 'US (us)' })).toBeInTheDocument();
+    expect(screen.queryByRole('option', { name: 'A-shares (cn)' })).not.toBeInTheDocument();
+    expect(screen.queryByRole('option', { name: 'Hong Kong (hk)' })).not.toBeInTheDocument();
     expect(screen.queryByRole('option', { name: 'Japan (jp)' })).not.toBeInTheDocument();
     expect(screen.queryByRole('option', { name: 'Korea (kr)' })).not.toBeInTheDocument();
   });

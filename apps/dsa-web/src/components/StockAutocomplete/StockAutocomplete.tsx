@@ -5,7 +5,7 @@
  * Supports keyboard navigation, IME input method, graceful degradation
  */
 
-import { Component, useCallback, useRef, useEffect, useState } from 'react';
+import { Component, useCallback, useMemo, useRef, useEffect, useState } from 'react';
 import type { KeyboardEvent } from 'react';
 import type { ErrorInfo, ReactNode } from 'react';
 import { createPortal } from 'react-dom';
@@ -38,6 +38,8 @@ export interface StockAutocompleteProps {
   ariaLabel?: string;
   /** Additional CSS class name */
   className?: string;
+  /** Only suggest stocks from these markets (e.g. ['US']). Omit to search every market. */
+  markets?: Market[];
 }
 
 function FallbackInput({
@@ -110,8 +112,14 @@ function StockAutocompleteInner({
   placeholder = '输入股票代码或名称',
   ariaLabel,
   className,
+  markets,
 }: StockAutocompleteProps) {
-  const { index, loading, fallback } = useStockIndex();
+  const { index: fullIndex, loading, fallback } = useStockIndex();
+  const marketsKey = markets ? markets.join(',') : '';
+  const index = useMemo(
+    () => (marketsKey ? fullIndex.filter((item) => marketsKey.split(',').includes(item.market)) : fullIndex),
+    [fullIndex, marketsKey],
+  );
   const {
     // query,
     setQuery,

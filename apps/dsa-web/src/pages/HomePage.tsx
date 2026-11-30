@@ -51,7 +51,7 @@ import type {
 import type { RunFlowSnapshotSource } from '../types/runFlow';
 import { shiftDateKey } from '../utils/format';
 import { useStockIndex } from '../hooks/useStockIndex';
-import { resolveRegisteredIndexCanonical, toAssetAwareCodeKey, type AssetAwareAssetType } from '../utils/stockCode';
+import { areAssetAwareCodesEquivalent, resolveRegisteredIndexCanonical, toAssetAwareCodeKey, type AssetAwareAssetType } from '../utils/stockCode';
 
 type MarketReviewNotice = {
   variant: 'success' | 'warning' | 'danger';
@@ -1267,7 +1267,12 @@ const HomePage: React.FC = () => {
     }
     const matched = todayAnalysisItems.find(
       (item) =>
-        item.stockCode.toUpperCase() === selectedCode.toUpperCase() &&
+        areAssetAwareCodesEquivalent(
+          item.stockCode,
+          item.assetType,
+          selectedCode,
+          selectedReport.meta.assetType,
+        ) &&
         item.id !== selectedId,
     );
     if (!matched) {
@@ -1874,6 +1879,7 @@ const HomePage: React.FC = () => {
                           type="button"
                           variant="secondary"
                           size="xsm"
+                          disabled={isLoadingReport}
                           onClick={() => void selectHistoryItem(newerTodayItemForSelectedReport.id, true)}
                         >
                           {t('home.switchToLatestReport')}

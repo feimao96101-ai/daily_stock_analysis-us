@@ -294,7 +294,7 @@ const WatchlistRowItem: React.FC<{
         </span>
         <div className="min-w-0">
           <div className="flex min-w-0 items-center gap-2">
-            <span className="truncate text-sm font-semibold text-foreground" title={stockName}>
+            <span className="truncate text-sm font-semibold text-foreground">
               {stockName}
             </span>
             {row.isTodayStatusLoading ? (
@@ -379,10 +379,7 @@ const TodayItem: React.FC<{
       onClick={() => onClick(item.id)}
     >
       <div className="min-w-0">
-        <span
-          className="block truncate text-sm font-semibold text-foreground"
-          title={stockName}
-        >
+        <span className="block truncate text-sm font-semibold text-foreground">
           {stockName}
         </span>
         <span className="mt-1 block truncate font-mono text-[11px] text-secondary-text">

@@ -245,6 +245,8 @@ export function TradingPanel() {
   const [modifyAck, setModifyAck] = useState(false);
   const [modifyLiveAck, setModifyLiveAck] = useState('');
   const [orderBusy, setOrderBusy] = useState(false);
+  const [orderNotice, setOrderNotice] = useState('');
+  const [orderError, setOrderError] = useState('');
 
   useEffect(() => {
     const controller = new AbortController();
@@ -501,8 +503,8 @@ export function TradingPanel() {
   };
 
   const openOrderAction = (order: Order, kind: OrderAction['kind']) => {
-    setError('');
-    setNotice('');
+    setOrderError('');
+    setOrderNotice('');
     setOrderAction({ id: order.id, kind });
     setNewPrice(kind === 'modify' && order.limit_price ? Number(order.limit_price).toFixed(2) : '');
     setModifyAck(false);
@@ -519,16 +521,16 @@ export function TradingPanel() {
   const cancelBrokerOrder = async (order: Order) => {
     if (orderBusy) return;
     setOrderBusy(true);
-    setError('');
+    setOrderError('');
     try {
       const { data } = await apiClient.post<{ order: Order }>(path(mode, `orders/${order.id}/cancel`), {
         symbol: order.symbol,
       }, { timeout: 20000 });
       closeOrderAction();
-      setNotice(`${t.cancelled} · ${data.order.symbol} · ${t.brokerStatus} ${data.order.status}`);
+      setOrderNotice(`${t.cancelled} · ${data.order.symbol} · ${t.brokerStatus} ${data.order.status}`);
       setReload((current) => current + 1);
     } catch (err) {
-      setError(getParsedApiError(err).message);
+      setOrderError(getParsedApiError(err).message);
     } finally {
       setOrderBusy(false);
     }
@@ -537,19 +539,19 @@ export function TradingPanel() {
   const modifyBrokerOrder = async (order: Order) => {
     if (orderBusy) return;
     if (!/^\d{1,10}(?:\.\d{1,2})?$/.test(newPrice) || Number(newPrice) <= 0) {
-      setError(t.invalidPrice);
+      setOrderError(t.invalidPrice);
       return;
     }
     if (order.limit_price && Number(newPrice) === Number(order.limit_price)) {
-      setError(t.samePrice);
+      setOrderError(t.samePrice);
       return;
     }
     if (!modifyAck || (mode === 'live' && modifyLiveAck.trim().toLowerCase() !== 'live')) {
-      setError(mode === 'live' ? t.liveAckHint : t.noApprovalError);
+      setOrderError(mode === 'live' ? t.liveAckHint : t.noApprovalError);
       return;
     }
     setOrderBusy(true);
-    setError('');
+    setOrderError('');
     try {
       const { data } = await apiClient.post<{ order: Order }>(path(mode, `orders/${order.id}/replace`), {
         symbol: order.symbol, side: order.side, quantity: order.qty,
@@ -559,10 +561,10 @@ export function TradingPanel() {
         live_ack: mode === 'live' ? 'live' : null,
       }, { timeout: 20000 });
       closeOrderAction();
-      setNotice(`${t.modified} · ${data.order.symbol} · USD ${Number(newPrice).toFixed(2)} · ${t.brokerStatus} ${data.order.status}`);
+      setOrderNotice(`${t.modified} · ${data.order.symbol} · USD ${Number(newPrice).toFixed(2)} · ${t.brokerStatus} ${data.order.status}`);
       setReload((current) => current + 1);
     } catch (err) {
-      setError(getParsedApiError(err).message);
+      setOrderError(getParsedApiError(err).message);
     } finally {
       setOrderBusy(false);
     }
@@ -735,6 +737,8 @@ export function TradingPanel() {
             )}
           </div>
         )}
+        {orderError && <div className="mt-3"><InlineAlert variant="danger" message={orderError} /></div>}
+        {orderNotice && <div className="mt-3"><InlineAlert variant="info" message={orderNotice} /></div>}
         {orders.length === 0 ? <p className="mt-4 text-sm text-secondary">{t.empty}</p> : (
           <ul className="mt-3 divide-y divide-border">
             {orders.map((order) => {

@@ -21,7 +21,6 @@ import { getSentimentColor } from '../../types/analysis';
 import { buildDecisionActionLabelMap, getDecisionActionLabel } from '../../utils/decisionAction';
 import { formatDateTime } from '../../utils/format';
 import { areAssetAwareCodesEquivalent, toAssetAwareCodeKey, type AssetAwareAssetType } from '../../utils/stockCode';
-import { truncateStockName } from '../../utils/stockName';
 import { useUiLanguage } from '../../contexts/UiLanguageContext';
 import type { UiTextKey, UiTextParams } from '../../i18n/uiText';
 import { isWatchlistRowPendingAnalysis } from './watchlistRowState';
@@ -295,8 +294,8 @@ const WatchlistRowItem: React.FC<{
         </span>
         <div className="min-w-0">
           <div className="flex min-w-0 items-center gap-2">
-            <span className="truncate text-sm font-semibold text-foreground">
-              {truncateStockName(stockName)}
+            <span className="truncate text-sm font-semibold text-foreground" title={stockName}>
+              {stockName}
             </span>
             {row.isTodayStatusLoading ? (
               <Loader2 className="h-3.5 w-3.5 shrink-0 animate-spin text-muted-text" aria-label={t('watchlist.todayStatusLoading')} />
@@ -363,18 +362,28 @@ const WatchlistRowItem: React.FC<{
   );
 };
 
-const TodayItem: React.FC<{ item: StockBarItem; onClick: (recordId: number) => void }> = ({ item, onClick }) => {
+const TodayItem: React.FC<{
+  item: StockBarItem;
+  selected?: boolean;
+  onClick: (recordId: number) => void;
+}> = ({ item, selected = false, onClick }) => {
   const stockName = item.stockName || item.stockCode;
 
   return (
     <button
       type="button"
-      className="home-subpanel grid w-full min-w-0 grid-cols-[minmax(0,1fr)_auto] items-center gap-2 px-3 py-2.5 text-left"
+      aria-current={selected ? 'true' : undefined}
+      className={`home-subpanel grid w-full min-w-0 grid-cols-[minmax(0,1fr)_auto] items-center gap-2 px-3 py-2.5 text-left transition-colors ${
+        selected ? 'border-cyan/45 bg-cyan/8 ring-1 ring-cyan/25' : ''
+      }`}
       onClick={() => onClick(item.id)}
     >
       <div className="min-w-0">
-        <span className="block truncate text-sm font-semibold text-foreground">
-          {truncateStockName(stockName)}
+        <span
+          className="block truncate text-sm font-semibold text-foreground"
+          title={stockName}
+        >
+          {stockName}
         </span>
         <span className="mt-1 block truncate font-mono text-[11px] text-secondary-text">
           {item.stockCode}
@@ -713,7 +722,12 @@ export const HomeStockWorkspace: React.FC<HomeStockWorkspaceProps> = ({
               {t('watchlist.todaySortHint')}
             </div>
             {todayItems.map((item) => (
-              <TodayItem key={`${item.stockCode}-${item.id}`} item={item} onClick={onHistoryItemClick} />
+              <TodayItem
+                key={`${item.stockCode}-${item.id}`}
+                item={item}
+                selected={typeof selectedRecordId === 'number' && selectedRecordId === item.id}
+                onClick={onHistoryItemClick}
+              />
             ))}
           </div>
         )}

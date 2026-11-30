@@ -413,6 +413,9 @@ export const ReportOverview: React.FC<ReportOverviewProps> = ({
                 {Number.isFinite(summary.sentimentScore) && <span className="text-xs text-muted-text"> / 100</span>}
               </div>
             </div>
+            <p className="mt-2.5 border-t border-subtle pt-2 text-[11px] leading-relaxed text-muted-text">
+              {text.aiReportDisclaimer}
+            </p>
           </Card>
         </div>
       </div>

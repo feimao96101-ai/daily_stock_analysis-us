@@ -1256,6 +1256,31 @@ const HomePage: React.FC = () => {
       });
   }, [todayDateKey, todayHistoryItems]);
 
+  const newerTodayItemForSelectedReport = useMemo(() => {
+    if (!selectedReport || selectedReport.meta.reportType === 'market_review') {
+      return null;
+    }
+    const selectedId = selectedReport.meta.id;
+    const selectedCode = selectedReport.meta.stockCode;
+    if (!selectedCode) {
+      return null;
+    }
+    const matched = todayAnalysisItems.find(
+      (item) =>
+        item.stockCode.toUpperCase() === selectedCode.toUpperCase() &&
+        item.id !== selectedId,
+    );
+    if (!matched) {
+      return null;
+    }
+    const selectedTime = getAnalysisTimeValue(selectedReport.meta.createdAt);
+    const matchedTime = getAnalysisTimeValue(matched.lastAnalysisTime);
+    if (matchedTime > selectedTime || (typeof selectedId === 'number' && matched.id > selectedId)) {
+      return matched;
+    }
+    return null;
+  }, [selectedReport, todayAnalysisItems]);
+
   const handleAnalyzeWatchlist = useCallback(async (mode: WatchlistAnalyzeMode) => {
     // The workspace button is disabled while the registry loads, but keep this
     // guard at the action boundary so no alternate caller can dedupe an index
@@ -1830,17 +1855,43 @@ const HomePage: React.FC = () => {
                     onRetry={() => void openHistoryTrend()}
                   />
                 ) : (
-                  <ReportSummary
-                    data={selectedReport}
-                    isHistory
-                    onOpenRunFlow={openHistoryRunFlow}
-                    watchlist={{
-                      isInWatchlist: watchlistState.isInWatchlist,
-                      onToggle: watchlistState.toggleWatchlist,
-                      isActioning: watchlistState.isActioning,
-                      actionMessage: watchlistState.actionMessage,
-                    }}
-                  />
+                  <>
+                    {newerTodayItemForSelectedReport && (
+                      <div className="mb-3 flex flex-wrap items-center justify-between gap-2 rounded-xl border border-warning/35 bg-warning/10 px-3.5 py-2.5 text-xs text-foreground">
+                        <span>
+                          {t('home.olderReportNotice', {
+                            summary: [
+                              newerTodayItemForSelectedReport.actionLabel || newerTodayItemForSelectedReport.operationAdvice,
+                              typeof newerTodayItemForSelectedReport.sentimentScore === 'number'
+                                ? `${newerTodayItemForSelectedReport.sentimentScore}/100`
+                                : null,
+                            ]
+                              .filter(Boolean)
+                              .join(' '),
+                          })}
+                        </span>
+                        <Button
+                          type="button"
+                          variant="secondary"
+                          size="xsm"
+                          onClick={() => void selectHistoryItem(newerTodayItemForSelectedReport.id, true)}
+                        >
+                          {t('home.switchToLatestReport')}
+                        </Button>
+                      </div>
+                    )}
+                    <ReportSummary
+                      data={selectedReport}
+                      isHistory
+                      onOpenRunFlow={openHistoryRunFlow}
+                      watchlist={{
+                        isInWatchlist: watchlistState.isInWatchlist,
+                        onToggle: watchlistState.toggleWatchlist,
+                        isActioning: watchlistState.isActioning,
+                        actionMessage: watchlistState.actionMessage,
+                      }}
+                    />
+                  </>
                 )}
               </div>
             ) : !marketReviewReport && showSamplePreview ? (

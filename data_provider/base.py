@@ -3159,9 +3159,10 @@ class DataFetcherManager:
         # Normalize code (strip SH/SZ prefix etc.)
         stock_code = normalize_stock_code(stock_code)
 
-        # Current chip-distribution providers are CN-only. Never submit an
-        # Australian symbol to a provider that may strip or misread its suffix.
-        if is_suffix_market_symbol(stock_code, "au"):
+        # Current chip-distribution providers are CN-only. Skip AU and US symbols
+        # so we never waste latency or trigger errors on unsupported CN endpoints.
+        if is_suffix_market_symbol(stock_code, "au") or _market_tag(stock_code) == "us":
+            logger.debug(f"[chip distribution] unsupported market for {stock_code}, skipping")
             return None
 
         from .realtime_types import get_chip_circuit_breaker

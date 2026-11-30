@@ -13,6 +13,7 @@ A股自选股智能分析系统 - 搜索服务模块
 
 import logging
 import multiprocessing
+import os
 import re
 import threading
 import time
@@ -2612,19 +2613,27 @@ class SearchService:
         stock_name: str,
         focus_keywords: Optional[List[str]] = None,
     ) -> bool:
-        """A 股或中文名称/关键词场景下优先中文资讯。
+        """A 股或中文名称/关键词场景下优先中文资讯；支持 NEWS_PREFER_LANGUAGE 开关覆盖。
 
-        Only returns True when there is a positive Chinese signal:
-        Chinese characters in keywords/stock_name, or a 6-digit A-stock code.
-        Avoids false positives for non-foreign but English contexts like
-        ``stock_code="market", stock_name="US market"``.
+        环境变量 `NEWS_PREFER_LANGUAGE`:
+        - `en`: 优先英文资讯
+        - `zh`: 优先中文资讯
+        - `auto`（默认）: 美股标的优先英文，中文关键词/中文名/6位 A 股代码优先中文。
         """
+        prefer_lang = (os.getenv("NEWS_PREFER_LANGUAGE") or "auto").strip().lower()
+        if prefer_lang in {"en", "english"}:
+            return False
+        if prefer_lang in {"zh", "cn", "chinese"}:
+            return True
+
+        code = (stock_code or "").strip()
+        if code and cls._is_us_stock(code):
+            return False
         if any(cls._contains_chinese_text(keyword) for keyword in (focus_keywords or [])):
             return True
         if cls._contains_chinese_text(stock_name):
             return True
         # Positive A-stock identification: 6-digit numeric codes (e.g. 600519)
-        code = (stock_code or "").strip()
         return code.isdigit() and len(code) == 6
 
     @classmethod

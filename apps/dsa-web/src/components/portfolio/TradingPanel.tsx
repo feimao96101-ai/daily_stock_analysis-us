@@ -110,6 +110,12 @@ const labels = {
     accountScope: '券商订单和本地持仓账本分别显示。', expiry: '当日有效 · 常规交易时段',
     approvalExpiredError: '批准已过期，请重新批准。',
     noApprovalError: '没有有效的人工批准，订单不会提交。',
+    cancelOrder: '撤单', confirmCancel: '确认撤单', keepOrder: '不撤了',
+    cancelAsk: '确认撤销这笔订单？未成交部分将不再成交。',
+    cancelled: '撤单请求已发送', modify: '改价', newPrice: '新限价（USD）',
+    modifyAck: '我本人确认把这笔订单改为新限价', confirmModify: '确认改价', closeModify: '收起',
+    modified: '改价已提交', samePrice: '新限价与当前限价相同。',
+    invalidPrice: '请填写有效的新限价（最多两位小数）。',
   },
   en: {
     title: 'Alpaca limit orders', paper: 'Paper', live: 'Live', toggle: 'Switch to live',
@@ -151,10 +157,19 @@ const labels = {
     accountScope: 'Broker orders are shown separately from the local portfolio ledger.', expiry: 'Day order · regular session',
     approvalExpiredError: 'The approval expired; approve again.',
     noApprovalError: 'Without a human approval the order is never submitted.',
+    cancelOrder: 'Cancel order', confirmCancel: 'Confirm cancel', keepOrder: 'Keep order',
+    cancelAsk: 'Cancel this order? Any unfilled part will no longer fill.',
+    cancelled: 'Cancel request sent', modify: 'Change price', newPrice: 'New limit price (USD)',
+    modifyAck: 'I personally confirm changing this order to the new limit price', confirmModify: 'Confirm new price',
+    closeModify: 'Close', modified: 'Price change submitted', samePrice: 'The new limit price equals the current one.',
+    invalidPrice: 'Enter a valid new limit price (up to 2 decimals).',
   },
 } as const;
 
 const path = (mode: Mode, endpoint: string) => `/api/v1/manual-trading/${mode}/${endpoint}`;
+/** Broker order states that can still be cancelled or repriced. */
+const OPEN_ORDER_STATUSES = new Set(['new', 'accepted', 'pending_new', 'partially_filled', 'accepted_for_bidding', 'held']);
+type OrderAction = { id: string; kind: 'cancel' | 'modify' };
 const intentKey = 'dsa.manualTrading.intent';
 const tickerPattern = /^[A-Z]{1,5}(?:[.-][A-Z])?$/;
 type CredentialSource = 'env' | 'session';
@@ -225,6 +240,11 @@ export function TradingPanel() {
   const [notice, setNotice] = useState('');
   const [showCredentials, setShowCredentials] = useState(false);
   const [reload, setReload] = useState(0);
+  const [orderAction, setOrderAction] = useState<OrderAction | null>(null);
+  const [newPrice, setNewPrice] = useState('');
+  const [modifyAck, setModifyAck] = useState(false);
+  const [modifyLiveAck, setModifyLiveAck] = useState('');
+  const [orderBusy, setOrderBusy] = useState(false);
 
   useEffect(() => {
     const controller = new AbortController();
@@ -480,6 +500,74 @@ export function TradingPanel() {
     saveStoredIntent(null);
   };
 
+  const openOrderAction = (order: Order, kind: OrderAction['kind']) => {
+    setError('');
+    setNotice('');
+    setOrderAction({ id: order.id, kind });
+    setNewPrice(kind === 'modify' && order.limit_price ? Number(order.limit_price).toFixed(2) : '');
+    setModifyAck(false);
+    setModifyLiveAck('');
+  };
+
+  const closeOrderAction = () => {
+    setOrderAction(null);
+    setNewPrice('');
+    setModifyAck(false);
+    setModifyLiveAck('');
+  };
+
+  const cancelBrokerOrder = async (order: Order) => {
+    if (orderBusy) return;
+    setOrderBusy(true);
+    setError('');
+    try {
+      const { data } = await apiClient.post<{ order: Order }>(path(mode, `orders/${order.id}/cancel`), {
+        symbol: order.symbol,
+      }, { timeout: 20000 });
+      closeOrderAction();
+      setNotice(`${t.cancelled} · ${data.order.symbol} · ${t.brokerStatus} ${data.order.status}`);
+      setReload((current) => current + 1);
+    } catch (err) {
+      setError(getParsedApiError(err).message);
+    } finally {
+      setOrderBusy(false);
+    }
+  };
+
+  const modifyBrokerOrder = async (order: Order) => {
+    if (orderBusy) return;
+    if (!/^\d{1,10}(?:\.\d{1,2})?$/.test(newPrice) || Number(newPrice) <= 0) {
+      setError(t.invalidPrice);
+      return;
+    }
+    if (order.limit_price && Number(newPrice) === Number(order.limit_price)) {
+      setError(t.samePrice);
+      return;
+    }
+    if (!modifyAck || (mode === 'live' && modifyLiveAck.trim().toLowerCase() !== 'live')) {
+      setError(mode === 'live' ? t.liveAckHint : t.noApprovalError);
+      return;
+    }
+    setOrderBusy(true);
+    setError('');
+    try {
+      const { data } = await apiClient.post<{ order: Order }>(path(mode, `orders/${order.id}/replace`), {
+        symbol: order.symbol, side: order.side, quantity: order.qty,
+        current_limit_price: Number(order.limit_price).toFixed(2),
+        new_limit_price: Number(newPrice).toFixed(2),
+        acknowledgement: mode === 'live' ? LIVE_ACKNOWLEDGEMENT : PAPER_ACKNOWLEDGEMENT,
+        live_ack: mode === 'live' ? 'live' : null,
+      }, { timeout: 20000 });
+      closeOrderAction();
+      setNotice(`${t.modified} · ${data.order.symbol} · USD ${Number(newPrice).toFixed(2)} · ${t.brokerStatus} ${data.order.status}`);
+      setReload((current) => current + 1);
+    } catch (err) {
+      setError(getParsedApiError(err).message);
+    } finally {
+      setOrderBusy(false);
+    }
+  };
+
   const prefillFromSignal = () => {
     if (!signal) return;
     const isSell = ['sell', 'reduce', 'short', 'exit'].includes(String(signal.action ?? '').toLowerCase());
@@ -649,13 +737,65 @@ export function TradingPanel() {
         )}
         {orders.length === 0 ? <p className="mt-4 text-sm text-secondary">{t.empty}</p> : (
           <ul className="mt-3 divide-y divide-border">
-            {orders.map((order) => (
-              <li key={order.id} className="flex flex-wrap items-center justify-between gap-2 py-3 text-sm">
-                <span className="font-medium">{order.symbol} · {t[order.side]} · {order.qty}{order.limit_price ? ` · USD ${order.limit_price}` : ''}</span>
-                <span className="text-secondary">{t.status} {order.status} · {t.filled} {order.filled_qty}
-                  {order.filled_avg_price ? ` @ USD ${order.filled_avg_price}` : ''}</span>
-              </li>
-            ))}
+            {orders.map((order) => {
+              const isOpen = OPEN_ORDER_STATUSES.has(order.status);
+              const active = orderAction?.id === order.id ? orderAction : null;
+              return (
+                <li key={order.id} className="py-3 text-sm">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <span className="font-medium">{order.symbol} · {t[order.side]} · {order.qty}{order.limit_price ? ` · USD ${order.limit_price}` : ''}</span>
+                    <span className="text-secondary">{t.status} {order.status} · {t.filled} {order.filled_qty}
+                      {order.filled_avg_price ? ` @ USD ${order.filled_avg_price}` : ''}</span>
+                  </div>
+                  {isOpen && !active && (
+                    <div className="mt-2 flex flex-wrap gap-2">
+                      {order.limit_price && (
+                        <button type="button" className="btn-secondary" disabled={orderBusy}
+                          onClick={() => openOrderAction(order, 'modify')}>{t.modify}</button>
+                      )}
+                      <button type="button" className="btn-secondary" disabled={orderBusy}
+                        onClick={() => openOrderAction(order, 'cancel')}>{t.cancelOrder}</button>
+                    </div>
+                  )}
+                  {isOpen && active?.kind === 'cancel' && (
+                    <div className="mt-2 space-y-2 rounded-xl border border-border p-3">
+                      <p>{t.cancelAsk}</p>
+                      <div className="flex flex-wrap gap-2">
+                        <button type="button" className="btn-primary" disabled={orderBusy}
+                          onClick={() => void cancelBrokerOrder(order)}>{orderBusy ? t.waiting : t.confirmCancel}</button>
+                        <button type="button" className="btn-secondary" disabled={orderBusy}
+                          onClick={closeOrderAction}>{t.keepOrder}</button>
+                      </div>
+                    </div>
+                  )}
+                  {isOpen && active?.kind === 'modify' && (
+                    <div className="mt-2 space-y-2 rounded-xl border border-border p-3">
+                      <label>{t.newPrice}
+                        <input type="number" min="0.01" step="0.01" value={newPrice} className={inputClass}
+                          onChange={(event) => setNewPrice(event.target.value)} />
+                      </label>
+                      <label className="flex items-start gap-2">
+                        <input type="checkbox" checked={modifyAck} onChange={(event) => setModifyAck(event.target.checked)} />
+                        {t.modifyAck}
+                      </label>
+                      {mode === 'live' && (
+                        <label>{t.liveAck}
+                          <input value={modifyLiveAck} className={inputClass} placeholder="live" autoComplete="off"
+                            onChange={(event) => setModifyLiveAck(event.target.value)} />
+                        </label>
+                      )}
+                      <div className="flex flex-wrap gap-2">
+                        <button type="button" className="btn-primary"
+                          disabled={orderBusy || !modifyAck || (mode === 'live' && modifyLiveAck.trim().toLowerCase() !== 'live')}
+                          onClick={() => void modifyBrokerOrder(order)}>{orderBusy ? t.waiting : t.confirmModify}</button>
+                        <button type="button" className="btn-secondary" disabled={orderBusy}
+                          onClick={closeOrderAction}>{t.closeModify}</button>
+                      </div>
+                    </div>
+                  )}
+                </li>
+              );
+            })}
           </ul>
         )}
       </Card>

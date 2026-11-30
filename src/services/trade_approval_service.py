@@ -349,14 +349,7 @@ def approve_intent(
             "The approved parameters do not match the stored order. Nothing was sent to the broker.",
         )
 
-    expected_ack = LIVE_ACKNOWLEDGEMENT if mode == "live" else PAPER_ACKNOWLEDGEMENT
-    if str(acknowledgement or "").strip() != expected_ack:
-        raise ApprovalError("acknowledgement_required", "The approval acknowledgement was not confirmed.")
-    if mode == "live" and str(live_ack or "").strip().lower() != "live":
-        raise ApprovalError(
-            "live_acknowledgement_required",
-            "Live orders need the extra live-trading confirmation: type 'live'.",
-        )
+    expected_ack = check_acknowledgement(mode, acknowledgement, live_ack)
 
     token = secrets.token_urlsafe(32)
     ttl = approval_ttl_seconds()
@@ -385,6 +378,46 @@ def approve_intent(
         "expires_at": _iso(now + timedelta(seconds=ttl)),
         "ttl_seconds": ttl,
     }
+
+
+def check_acknowledgement(mode: str, acknowledgement: Any, live_ack: Any = None) -> str:
+    """Same human confirmation for approving a new order and for repricing a live one."""
+    expected_ack = LIVE_ACKNOWLEDGEMENT if mode == "live" else PAPER_ACKNOWLEDGEMENT
+    if str(acknowledgement or "").strip() != expected_ack:
+        raise ApprovalError("acknowledgement_required", "The approval acknowledgement was not confirmed.")
+    if mode == "live" and str(live_ack or "").strip().lower() != "live":
+        raise ApprovalError(
+            "live_acknowledgement_required",
+            "Live orders need the extra live-trading confirmation: type 'live'.",
+        )
+    return expected_ack
+
+
+def normalize_price(value: Any) -> str:
+    return _normalize_price(value)
+
+
+def normalize_symbol(value: Any) -> str:
+    return _normalize_symbol(value)
+
+
+def record_broker_action(
+    *,
+    action: str,
+    mode: str,
+    symbol: Optional[str],
+    side: Optional[str],
+    quantity: Optional[int],
+    limit_price: Optional[str],
+    detail: Optional[dict[str, Any]] = None,
+) -> None:
+    """Audit a human action on an order already at the broker (cancel / reprice)."""
+    with _db_lock, closing(_prepared_connection()) as connection:
+        _record_audit(
+            connection, intent_id=None, action=action, mode=mode, symbol=symbol,
+            side=side, quantity=quantity, limit_price=limit_price, detail=detail,
+        )
+        connection.commit()
 
 
 def cancel_intent(intent_id: str, reason: Optional[str] = None) -> dict[str, Any]:

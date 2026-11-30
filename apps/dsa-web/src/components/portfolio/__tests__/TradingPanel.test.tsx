@@ -272,4 +272,68 @@ describe('TradingPanel', () => {
     fireEvent.click(screen.getByRole('button', { name: '验证并连接' }));
     await waitFor(() => expect(screen.getByText('本次会话有效，重启后需重新连接。')).toBeInTheDocument());
   });
+  describe('broker order cancel / reprice', () => {
+    const openOrder = {
+      id: '0f2c9a3e-1111-4222-8333-944455556666', symbol: 'NVDA', side: 'buy', qty: '10',
+      status: 'new', limit_price: '150', filled_qty: '0', filled_avg_price: null,
+    };
+    const doneOrder = { ...openOrder, id: 'done-1', symbol: 'AAPL', status: 'canceled', limit_price: '1' };
+
+    const renderWithOrders = async () => {
+      vi.mocked(apiClient.get).mockImplementation(async (url) => {
+        if (url.endsWith('/status')) return { data: { configured: true, source: 'env' } };
+        if (url.endsWith('/account')) return { data: { account: {} } };
+        if (url.endsWith('/positions')) return { data: { positions: [] } };
+        return { data: { orders: [openOrder, doneOrder] } };
+      });
+      render(<UiLanguageProvider><TradingPanel /></UiLanguageProvider>);
+      await screen.findByText('NVDA · 买入 · 10 · USD 150');
+    };
+
+    it('offers cancel and reprice only for orders that are still open', async () => {
+      await renderWithOrders();
+      expect(screen.getAllByRole('button', { name: '撤单' })).toHaveLength(1);
+      expect(screen.getAllByRole('button', { name: '改价' })).toHaveLength(1);
+    });
+
+    it('cancels only after a second confirmation click', async () => {
+      vi.mocked(apiClient.post).mockResolvedValue({ data: { order: { ...openOrder, status: 'pending_cancel' } } });
+      await renderWithOrders();
+      fireEvent.click(screen.getByRole('button', { name: '撤单' }));
+      expect(apiClient.post).not.toHaveBeenCalled();
+      fireEvent.click(screen.getByRole('button', { name: '确认撤单' }));
+      await screen.findByText('撤单请求已发送 · NVDA · 券商状态 pending_cancel');
+      expect(apiClient.post).toHaveBeenCalledWith(
+        `/api/v1/manual-trading/paper/orders/${openOrder.id}/cancel`, { symbol: 'NVDA' }, { timeout: 20000 },
+      );
+    });
+
+    it('reprices only after the human confirmation box is ticked', async () => {
+      vi.mocked(apiClient.post).mockResolvedValue({ data: { order: { ...openOrder, id: 'new-id', limit_price: '152.5', status: 'accepted' } } });
+      await renderWithOrders();
+      fireEvent.click(screen.getByRole('button', { name: '改价' }));
+      fireEvent.change(screen.getByLabelText('新限价（USD）'), { target: { value: '152.5' } });
+      expect(screen.getByRole('button', { name: '确认改价' })).toBeDisabled();
+      fireEvent.click(screen.getByRole('checkbox', { name: '我本人确认把这笔订单改为新限价' }));
+      fireEvent.click(screen.getByRole('button', { name: '确认改价' }));
+      await screen.findByText('改价已提交 · NVDA · USD 152.50 · 券商状态 accepted');
+      expect(apiClient.post).toHaveBeenCalledWith(
+        `/api/v1/manual-trading/paper/orders/${openOrder.id}/replace`,
+        expect.objectContaining({
+          symbol: 'NVDA', side: 'buy', quantity: '10', current_limit_price: '150.00',
+          new_limit_price: '152.50', acknowledgement: 'I personally approve this order',
+        }),
+        { timeout: 20000 },
+      );
+    });
+
+    it('does not send a reprice with the same price', async () => {
+      await renderWithOrders();
+      fireEvent.click(screen.getByRole('button', { name: '改价' }));
+      fireEvent.click(screen.getByRole('checkbox', { name: '我本人确认把这笔订单改为新限价' }));
+      fireEvent.click(screen.getByRole('button', { name: '确认改价' }));
+      await screen.findByText('新限价与当前限价相同。');
+      expect(apiClient.post).not.toHaveBeenCalled();
+    });
+  });
 });

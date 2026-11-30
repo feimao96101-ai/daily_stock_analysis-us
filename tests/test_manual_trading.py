@@ -287,5 +287,105 @@ class ApprovalGatedTradingTest(unittest.TestCase):
         self.assertEqual(rules["acknowledgement"], approval.PAPER_ACKNOWLEDGEMENT)
 
 
+class BrokerOrderCancelReplaceTest(unittest.TestCase):
+    """[美股定制] 人工撤单 / 改价：只作用于券商上未结束的订单；改价需要与批准相同的人工确认。"""
+
+    ORDER_ID = "0f2c9a3e-1111-4222-8333-944455556666"
+
+    def setUp(self):
+        self._tmp = tempfile.TemporaryDirectory()
+        os.environ["TRADE_APPROVAL_DB_PATH"] = os.path.join(self._tmp.name, "approval_ledger.db")
+        app = FastAPI()
+        app.include_router(manual_trading.router)
+        self.client = TestClient(app, base_url="http://localhost", client=("127.0.0.1", 1234))
+        self.origin = {"Origin": "http://localhost"}
+
+    def tearDown(self):
+        os.environ.pop("TRADE_APPROVAL_DB_PATH", None)
+        self._tmp.cleanup()
+
+    def order(self, **overrides):
+        order = {"id": self.ORDER_ID, "symbol": "NVDA", "side": "buy", "qty": "10", "status": "new",
+                 "type": "limit", "limit_price": "150", "filled_qty": "0"}
+        order.update(overrides)
+        return order
+
+    def replace_body(self, **overrides):
+        body = {"symbol": "NVDA", "side": "buy", "quantity": "10", "current_limit_price": "150.00",
+                "new_limit_price": "152.50", "acknowledgement": approval.PAPER_ACKNOWLEDGEMENT}
+        body.update(overrides)
+        return body
+
+    def test_cancel_open_order_sends_delete_and_audits(self):
+        with patch.object(manual_trading, "trading_request", side_effect=[
+            self.order(), {}, self.order(status="pending_cancel"),
+        ]) as broker:
+            response = self.client.post(f"/paper/orders/{self.ORDER_ID}/cancel", json={"symbol": "nvda"}, headers=self.origin)
+        self.assertEqual(response.status_code, 200, response.text)
+        self.assertEqual(response.json()["order"]["status"], "pending_cancel")
+        self.assertEqual([c.args[1] for c in broker.call_args_list], ["GET", "DELETE", "GET"])
+        self.assertEqual(broker.call_args_list[1].args[2], f"/v2/orders/{self.ORDER_ID}")
+        actions = [row["action"] for row in approval.audit_trail()]
+        self.assertIn("broker_cancel_requested", actions)
+
+    def test_cancel_refuses_finished_or_mismatched_orders(self):
+        for order, symbol in ((self.order(status="filled"), "NVDA"), (self.order(status="canceled"), "NVDA"),
+                              (self.order(), "AAPL")):
+            with patch.object(manual_trading, "trading_request", side_effect=[order]) as broker:
+                response = self.client.post(f"/paper/orders/{self.ORDER_ID}/cancel", json={"symbol": symbol}, headers=self.origin)
+            self.assertEqual(response.status_code, 409, response.text)
+            self.assertEqual([c.args[1] for c in broker.call_args_list], ["GET"])
+
+    def test_replace_changes_only_the_limit_price(self):
+        with patch.object(manual_trading, "trading_request", side_effect=[
+            self.order(), self.order(id="new-order-id-0001", limit_price="152.5", status="accepted"),
+        ]) as broker:
+            response = self.client.post(f"/paper/orders/{self.ORDER_ID}/replace", json=self.replace_body(), headers=self.origin)
+        self.assertEqual(response.status_code, 200, response.text)
+        self.assertEqual(response.json()["order"]["id"], "new-order-id-0001")
+        patch_call = broker.call_args_list[1]
+        self.assertEqual((patch_call.args[1], patch_call.args[2]), ("PATCH", f"/v2/orders/{self.ORDER_ID}"))
+        self.assertEqual(patch_call.kwargs["json"], {"limit_price": "152.50"})
+        self.assertIn("broker_replace_requested", [row["action"] for row in approval.audit_trail()])
+
+    def test_replace_needs_the_human_acknowledgement_before_the_broker(self):
+        with patch.object(manual_trading, "trading_request") as broker:
+            no_ack = self.client.post(f"/paper/orders/{self.ORDER_ID}/replace",
+                                      json=self.replace_body(acknowledgement="ok"), headers=self.origin)
+            live_no_extra = self.client.post(f"/live/orders/{self.ORDER_ID}/replace",
+                                             json=self.replace_body(acknowledgement=approval.LIVE_ACKNOWLEDGEMENT),
+                                             headers=self.origin)
+        self.assertEqual(no_ack.status_code, 400)
+        self.assertEqual(live_no_extra.status_code, 400)
+        broker.assert_not_called()
+
+    def test_replace_refuses_a_stale_view_or_same_price(self):
+        cases = [
+            (self.order(limit_price="149"), self.replace_body()),            # 价格已变
+            (self.order(qty="5"), self.replace_body()),                      # 数量已变
+            (self.order(status="filled"), self.replace_body()),              # 已成交
+            (self.order(), self.replace_body(new_limit_price="150.00")),     # 新旧价相同
+        ]
+        for order, body in cases:
+            with patch.object(manual_trading, "trading_request", side_effect=[order]) as broker:
+                response = self.client.post(f"/paper/orders/{self.ORDER_ID}/replace", json=body, headers=self.origin)
+            self.assertIn(response.status_code, (400, 409), response.text)
+            self.assertEqual([c.args[1] for c in broker.call_args_list], ["GET"])
+
+    def test_cancel_and_replace_are_local_browser_only(self):
+        non_local = TestClient(self.client.app, base_url="http://trading.example")
+        with patch.object(manual_trading, "trading_request") as broker:
+            for path, body in ((f"/paper/orders/{self.ORDER_ID}/cancel", {"symbol": "NVDA"}),
+                               (f"/paper/orders/{self.ORDER_ID}/replace", self.replace_body())):
+                self.assertEqual(non_local.post(path, json=body, headers={"Origin": "http://trading.example"}).status_code, 403)
+                self.assertEqual(self.client.post(path, json=body).status_code, 403)
+            broker.assert_not_called()
+
+    def test_bad_order_id_is_rejected_before_the_broker(self):
+        with patch.object(manual_trading, "trading_request") as broker:
+            response = self.client.post("/paper/orders/..%2Fpositions/cancel", json={"symbol": "NVDA"}, headers=self.origin)
+        self.assertIn(response.status_code, (400, 404))
+        broker.assert_not_called()
+
 if __name__ == "__main__":
     unittest.main()

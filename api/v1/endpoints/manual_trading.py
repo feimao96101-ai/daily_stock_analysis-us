@@ -8,6 +8,7 @@ the broker anywhere in this module.
 
 import logging
 import os
+import re
 from decimal import Decimal, InvalidOperation
 from threading import Lock
 from typing import Any, Literal, Optional
@@ -66,6 +67,28 @@ class ApprovalRequest(BaseModel):
     side: Literal["buy", "sell"]
     quantity: int = Field(strict=True, gt=0, le=9_007_199_254_740_991)
     limit_price: Decimal = Field(gt=0, max_digits=12, decimal_places=2)
+    acknowledgement: str = Field(min_length=1, max_length=200)
+    live_ack: Optional[str] = Field(None, max_length=20)
+
+
+class CancelBrokerOrderRequest(BaseModel):
+    """The human names the symbol of the order they are cancelling (guards against a stale list)."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    symbol: str = Field(min_length=1, max_length=10)
+
+
+class ReplaceBrokerOrderRequest(BaseModel):
+    """Reprice an open limit order. The human echoes the order as shown and confirms like a new approval."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    symbol: str = Field(min_length=1, max_length=10)
+    side: Literal["buy", "sell"]
+    quantity: Decimal = Field(gt=0, max_digits=18, decimal_places=9)
+    current_limit_price: Decimal = Field(gt=0, max_digits=12, decimal_places=2)
+    new_limit_price: Decimal = Field(gt=0, max_digits=12, decimal_places=2)
     acknowledgement: str = Field(min_length=1, max_length=200)
     live_ack: Optional[str] = Field(None, max_length=20)
 
@@ -136,6 +159,8 @@ def trading_request(mode: TradingMode, method: str, path: str, *, allow_missing:
         raise HTTPException(502, "Alpaca did not respond. Check the order with the same request ID before retrying.") from None
     if response.status_code == 404 and allow_missing:
         return None
+    if response.status_code == 204:
+        return {}
     if response.status_code == 401:
         raise HTTPException(424, "Alpaca rejected the credentials for this environment.")
     if response.status_code in {403, 422}:
@@ -379,3 +404,74 @@ def _place_approved_order(mode: TradingMode, intent: dict, client_id: str) -> di
         "position_intent": "buy_to_open" if intent["side"] == "buy" else "sell_to_close",
     })
     return submitted
+
+
+# 美股定制：人工撤单 / 改价。只作用于券商上已存在、仍未结束的限价单；
+# 撤单只会减少风险；改价等同于重新下单，因此要求与批准新订单相同的人工确认。
+OPEN_ORDER_STATUSES = {"new", "accepted", "pending_new", "partially_filled", "accepted_for_bidding", "held"}
+_ORDER_ID_PATTERN = re.compile(r"^[0-9a-fA-F-]{8,64}$")
+
+
+def _open_order(mode: TradingMode, order_id: str, symbol: str) -> dict:
+    if not _ORDER_ID_PATTERN.fullmatch(order_id or ""):
+        raise HTTPException(400, "Invalid order id.")
+    order = trading_request(mode, "GET", f"/v2/orders/{order_id}", allow_missing=True)
+    if order is None:
+        raise HTTPException(404, "Order not found at the broker.")
+    public_order(order)
+    try:
+        expected_symbol = approval.normalize_symbol(symbol)
+    except approval.ApprovalError as exc:
+        raise approval_http_error(exc) from None
+    if order.get("symbol") != expected_symbol:
+        raise HTTPException(409, "The order does not match the symbol shown. Refresh the order list.")
+    if order.get("status") not in OPEN_ORDER_STATUSES:
+        raise HTTPException(409, f"The order is already {order.get('status')} and can no longer be changed.")
+    return order
+
+
+@router.post("/{mode}/orders/{order_id}/cancel")
+def cancel_broker_order(mode: TradingMode, order_id: str, body: CancelBrokerOrderRequest, request: Request):
+    """Human-initiated cancellation of an open order. Never places or enlarges an order."""
+    require_local_browser(request)
+    order = _open_order(mode, order_id, body.symbol)
+    trading_request(mode, "DELETE", f"/v2/orders/{order_id}")
+    approval.record_broker_action(
+        action="broker_cancel_requested", mode=mode, symbol=order.get("symbol"), side=order.get("side"),
+        quantity=None, limit_price=str(order.get("limit_price") or ""),
+        detail={"order_id": order_id, "qty": order.get("qty"), "status_before": order.get("status")},
+    )
+    after = trading_request(mode, "GET", f"/v2/orders/{order_id}", allow_missing=True) or order
+    return {"order": public_order(after)}
+
+
+@router.post("/{mode}/orders/{order_id}/replace")
+def replace_broker_order(mode: TradingMode, order_id: str, body: ReplaceBrokerOrderRequest, request: Request):
+    """Change only the limit price of an open order, after the same human confirmation as an approval."""
+    require_local_browser(request)
+    try:
+        approval.check_acknowledgement(mode, body.acknowledgement, body.live_ack)
+        current_price = approval.normalize_price(body.current_limit_price)
+        new_price = approval.normalize_price(body.new_limit_price)
+    except approval.ApprovalError as exc:
+        raise approval_http_error(exc) from None
+    order = _open_order(mode, order_id, body.symbol)
+    if order.get("type") not in (None, "limit"):
+        raise HTTPException(409, "Only limit orders can be repriced here.")
+    try:
+        order_price = approval.normalize_price(order.get("limit_price"))
+        order_qty = Decimal(str(order.get("qty")))
+    except (approval.ApprovalError, InvalidOperation):
+        raise HTTPException(502, "Alpaca returned incomplete order data.") from None
+    if order.get("side") != body.side or order_qty != body.quantity or order_price != current_price:
+        raise HTTPException(409, "The order changed since it was shown. Refresh the order list and try again.")
+    if new_price == order_price:
+        raise HTTPException(400, "The new limit price is the same as the current one.")
+    replaced = trading_request(mode, "PATCH", f"/v2/orders/{order_id}", json={"limit_price": new_price})
+    approval.record_broker_action(
+        action="broker_replace_requested", mode=mode, symbol=order.get("symbol"), side=order.get("side"),
+        quantity=None, limit_price=new_price,
+        detail={"order_id": order_id, "new_order_id": (replaced or {}).get("id"),
+                "qty": order.get("qty"), "old_limit_price": order_price},
+    )
+    return {"order": public_order(replaced), "replaced_order_id": order_id}

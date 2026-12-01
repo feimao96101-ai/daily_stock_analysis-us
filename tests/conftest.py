@@ -260,3 +260,26 @@ class _ThreadlessTestClient:
 
 fastapi.testclient.TestClient = _ThreadlessTestClient
 starlette.testclient.TestClient = _ThreadlessTestClient
+
+
+import pytest
+
+
+@pytest.fixture(autouse=True)
+def _isolate_process_env_and_config_singleton():
+    """Prevent cross-test env var / Config singleton leakage (e.g. system_config -> doctor_cli)."""
+    snapshot = dict(os.environ)
+    try:
+        yield
+    finally:
+        for key in list(os.environ.keys()):
+            if key not in snapshot:
+                os.environ.pop(key, None)
+        for key, value in snapshot.items():
+            if os.environ.get(key) != value:
+                os.environ[key] = value
+        try:
+            from src.config import Config
+            Config._instance = None
+        except Exception:
+            pass

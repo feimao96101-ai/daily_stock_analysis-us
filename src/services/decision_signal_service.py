@@ -1332,6 +1332,21 @@ class DecisionSignalService:
                 f"invalid persisted JSON for decision signal {signal_id} field {field_name}"
             ) from exc
 
+    @staticmethod
+    def _format_signal_text_for_display(value: Optional[str]) -> Optional[str]:
+        if not value or not isinstance(value, str):
+            return value
+        stripped = value.strip()
+        if stripped.startswith("[") and stripped.endswith("]"):
+            try:
+                parsed = json.loads(stripped)
+            except (TypeError, ValueError):
+                return value
+            if isinstance(parsed, list):
+                parts = [str(item).strip() for item in parsed if item is not None and str(item).strip()]
+                return "；".join(parts) if parts else None
+        return value
+
     def _serialize(self, row: DecisionSignalRecord) -> Dict[str, Any]:
         return {
             "id": row.id,
@@ -1355,10 +1370,10 @@ class DecisionSignalService:
             "stop_loss": row.stop_loss,
             "target_price": row.target_price,
             "invalidation": row.invalidation,
-            "watch_conditions": row.watch_conditions,
+            "watch_conditions": self._format_signal_text_for_display(row.watch_conditions),
             "reason": row.reason,
-            "risk_summary": row.risk_summary,
-            "catalyst_summary": row.catalyst_summary,
+            "risk_summary": self._format_signal_text_for_display(row.risk_summary),
+            "catalyst_summary": self._format_signal_text_for_display(row.catalyst_summary),
             "evidence": self._json_loads(row.evidence_json, signal_id=row.id, field_name="evidence_json"),
             "data_quality_summary": self._json_loads(
                 row.data_quality_summary_json,

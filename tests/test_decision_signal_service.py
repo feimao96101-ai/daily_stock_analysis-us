@@ -355,7 +355,7 @@ def test_list_signals_lazily_backfills_analysis_history_signal(isolated_db) -> N
     assert item["action"] == "hold"
     assert item["action_label"] == "持有"
     assert item["reason"] == "趋势仍在，但等待量能确认。"
-    assert item["watch_conditions"] == '["回踩不破支撑"]'
+    assert item["watch_conditions"] == "回踩不破支撑"
     assert item["status"] == "expired"
     assert item["metadata"]["decision_profile"] == "balanced"
     assert item["metadata"]["profile_source"] == "backfill_defaulted"
@@ -466,7 +466,7 @@ def test_list_signals_backfill_uses_saved_intraday_ttl_metadata(
     created_offset,
     expected_ttl,
 ) -> None:
-    report_created_at = utc_naive_now().replace(microsecond=0) - created_offset
+    report_created_at = datetime.now().replace(microsecond=0) - created_offset
     record_id = isolated_db.save_analysis_history(
         result=_history_result(),
         query_id=f"query-lazy-signal-ttl-{market_phase_summary['phase']}",
@@ -508,7 +508,7 @@ def test_list_signals_backfill_converts_naive_history_created_at_for_invalidatio
         context_snapshot={"market_phase_summary": {"phase": "postmarket"}},
         save_snapshot=True,
     )
-    report_created_at = utc_naive_now() - timedelta(hours=1)
+    report_created_at = datetime.now() - timedelta(hours=1)
     with isolated_db.get_session() as session:
         row = session.query(AnalysisHistory).filter(AnalysisHistory.id == record_id).one()
         row.created_at = report_created_at
@@ -559,7 +559,7 @@ def test_list_signals_invalidates_stale_backfill_when_newer_opposing_signal_exis
         context_snapshot={"market_phase_summary": {"phase": "postmarket"}},
         save_snapshot=True,
     )
-    report_created_at = utc_naive_now() - timedelta(hours=1)
+    report_created_at = datetime.now() - timedelta(hours=1)
     with isolated_db.get_session() as session:
         row = session.query(AnalysisHistory).filter(AnalysisHistory.id == record_id).one()
         row.created_at = report_created_at

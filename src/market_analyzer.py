@@ -1288,7 +1288,33 @@ Focus on index trend, liquidity, and sector rotation to shape the next-session t
         return text, None
 
     @staticmethod
-    def _parse_market_review_json_candidate(raw: Any) -> Optional[Dict[str, Any]]:
+    def _exceeds_json_nesting_limit(raw: str, max_depth: int = 64) -> bool:
+        depth = 0
+        in_string = False
+        escaped = False
+        for ch in raw:
+            if in_string:
+                if escaped:
+                    escaped = False
+                elif ch == "\\":
+                    escaped = True
+                elif ch == '"':
+                    in_string = False
+                continue
+            if ch == '"':
+                in_string = True
+            elif ch in "{[":
+                depth += 1
+                if depth > max_depth:
+                    return True
+            elif ch in "}]":
+                depth = max(0, depth - 1)
+        return False
+
+    @classmethod
+    def _parse_market_review_json_candidate(cls, raw: Any) -> Optional[Dict[str, Any]]:
+        if isinstance(raw, str) and cls._exceeds_json_nesting_limit(raw):
+            return None
         try:
             data = json.loads(raw)
         except (TypeError, ValueError, RecursionError):

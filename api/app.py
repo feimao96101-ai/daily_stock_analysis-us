@@ -210,6 +210,34 @@ async def _refresh_stock_index_cache_in_background(reason: str) -> None:
         logger.warning("[stock-index] background refresh failed (%s): %s", reason, exc)
 
 
+DECISION_SIGNAL_OUTCOME_FIRST_DELAY_SECONDS = 120
+DECISION_SIGNAL_OUTCOME_INTERVAL_SECONDS = 6 * 3600
+
+
+async def _decision_signal_outcome_refresh_loop() -> None:
+    """Periodically backfill forward outcomes for decision signals (best-effort)."""
+    from src.services.decision_signal_outcome_service import DecisionSignalOutcomeService
+
+    await asyncio.sleep(DECISION_SIGNAL_OUTCOME_FIRST_DELAY_SECONDS)
+    while True:
+        try:
+            result = await run_in_threadpool(
+                lambda: DecisionSignalOutcomeService().refresh_pending_outcomes()
+            )
+            logger.info(
+                "[decision-signal-outcome] refresh done: evaluated=%s created=%s updated=%s skipped=%s",
+                result.get("evaluated"),
+                result.get("created"),
+                result.get("updated"),
+                result.get("skipped"),
+            )
+        except asyncio.CancelledError:
+            raise
+        except Exception as exc:  # noqa: BLE001 - must never break the server
+            logger.warning("[decision-signal-outcome] refresh failed: %s", exc)
+        await asyncio.sleep(DECISION_SIGNAL_OUTCOME_INTERVAL_SECONDS)
+
+
 def _schedule_stock_index_background_refresh(app: FastAPI, reason: str) -> None:
     task = getattr(app.state, "stock_index_refresh_task", None)
     if task is not None and not task.done():
@@ -290,6 +318,9 @@ async def app_lifespan(app: FastAPI):
         runtime_scheduler=app.state.runtime_scheduler_service,
     )
     _schedule_stock_index_background_refresh(app, "startup")
+    app.state.decision_signal_outcome_task = asyncio.create_task(
+        _decision_signal_outcome_refresh_loop()
+    )
     # 名称解析器的 AkShare 缓存预热：命中磁盘缓存则零网络加载，否则发起
     # 后台单飞拉取。把冷启动等待从首个用户请求挪到进程启动窗口。
     from src.services.name_to_code_resolver import warmup_akshare_cache
@@ -298,6 +329,11 @@ async def app_lifespan(app: FastAPI):
     try:
         yield
     finally:
+        outcome_task = getattr(app.state, "decision_signal_outcome_task", None)
+        if outcome_task is not None and not outcome_task.done():
+            outcome_task.cancel()
+            with suppress(asyncio.CancelledError):
+                await outcome_task
         refresh_task = getattr(app.state, "stock_index_refresh_task", None)
         if refresh_task is not None and not refresh_task.done():
             refresh_task.cancel()

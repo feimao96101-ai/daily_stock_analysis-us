@@ -757,3 +757,55 @@ def test_batch_uses_oldest_retryable_horizon_timestamp_for_signal_order(isolated
 
     assert result["updated"] == 2
     assert {item["signal_id"] for item in result["items"]} == {multi_horizon_id}
+
+
+def test_holiday_anchor_falls_back_to_previous_close(isolated_db) -> None:
+    # 2024-11-28 is US Thanksgiving: no bar exists that day by design.
+    signal_id = _add_signal(isolated_db, code="MSFT", market="us", action="reduce", horizon="1d", session_date="2024-11-28")
+    with isolated_db.session_scope() as session:
+        session.add(StockDaily(code="MSFT", date=date(2024, 11, 27), close=100.0, high=101.0, low=99.0))
+        session.add(StockDaily(code="MSFT", date=date(2024, 11, 29), close=97.0, high=98.0, low=96.0))
+    service = DecisionSignalOutcomeService(db_manager=isolated_db)
+
+    item = service.run_outcomes(signal_id=signal_id)["items"][0]
+
+    assert item["eval_status"] == "completed"
+    assert item["start_price"] == 100.0
+    assert item["outcome"] == "hit"
+
+
+def test_refresh_pending_outcomes_fetches_missing_bars_once_per_code(isolated_db, monkeypatch) -> None:
+    import pandas as pd
+
+    first = _add_signal(isolated_db, code="600519", action="buy", horizon="1d", session_date="2024-01-02")
+    second = _add_signal(isolated_db, code="600519", action="buy", horizon="3d", session_date="2024-01-02")
+    calls: list[str] = []
+
+    class FakeManager:
+        def get_daily_data(self, stock_code, **_kwargs):
+            calls.append(stock_code)
+            df = pd.DataFrame({
+                "date": pd.to_datetime(["2024-01-02", "2024-01-03", "2024-01-04", "2024-01-05"]),
+                "open": [100.0, 101.0, 102.0, 103.0],
+                "high": [100.0, 101.0, 102.0, 103.0],
+                "low": [100.0, 101.0, 102.0, 103.0],
+                "close": [100.0, 101.0, 102.0, 103.0],
+                "volume": [1, 1, 1, 1],
+            })
+            return df, "fake"
+
+    import data_provider.base as base
+
+    monkeypatch.setattr(base, "DataFetcherManager", FakeManager)
+    service = DecisionSignalOutcomeService(db_manager=isolated_db)
+
+    result = service.refresh_pending_outcomes()
+    outcomes = {
+        item["signal_id"]: item for item in service.list_outcomes()["items"]
+    }
+
+    assert result["created"] == 2
+    assert "items" not in result
+    assert calls == ["600519"]
+    assert outcomes[first]["eval_status"] == "completed"
+    assert outcomes[second]["outcome"] == "hit"

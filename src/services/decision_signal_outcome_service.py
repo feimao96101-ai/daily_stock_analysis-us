@@ -4,7 +4,7 @@
 from __future__ import annotations
 
 from collections import Counter, defaultdict
-from datetime import date, datetime
+from datetime import date, datetime, timedelta
 import json
 import logging
 import math
@@ -59,6 +59,14 @@ RETRYABLE_UNABLE_REASONS = frozenset({
     "invalid_end_close",
 })
 BATCH_CANDIDATE_SCAN_PAGE_SIZE = 500
+# Retryable reasons that a fresh daily-bar fetch can resolve.
+BAR_FILL_UNABLE_REASONS = frozenset({
+    "missing_anchor_price",
+    "insufficient_forward_bars",
+    "missing_end_close",
+})
+# Scheduled refresh: how many pending signals to evaluate per pass.
+SCHEDULED_REFRESH_LIMIT = 200
 MIN_PROFILE_CALIBRATION_SAMPLE_SIZE = 30
 MIN_REVIEW_SAMPLE_SIZE = 10
 REVIEW_UPGRADE_HIT_RATE_PCT = 60.0
@@ -101,6 +109,16 @@ class DecisionSignalOutcomeService:
         self.repo = repo or DecisionSignalOutcomeRepository(db_manager)
         self.signal_repo = signal_repo or DecisionSignalRepository(db_manager)
         self.stock_repo = stock_repo or StockRepository(db_manager)
+        self._db_manager = db_manager
+        # code -> earliest start date already fetched in this pass
+        self._bar_fill_starts: Dict[str, date] = {}
+
+    def refresh_pending_outcomes(self, *, limit: int = SCHEDULED_REFRESH_LIMIT) -> Dict[str, Any]:
+        """Scheduled closed loop: evaluate missing/retryable outcomes, fetching bars when absent."""
+        self._bar_fill_starts = {}
+        result = self.run_outcomes(limit=limit, fill_missing_bars=True)
+        result.pop("items", None)
+        return result
 
     def run_outcomes(
         self,
@@ -114,6 +132,7 @@ class DecisionSignalOutcomeService:
         source_type: Optional[str] = None,
         status: Optional[str] = None,
         limit: int = 100,
+        fill_missing_bars: bool = False,
     ) -> Dict[str, Any]:
         signal_id_norm = self._optional_positive_int(signal_id, "signal_id")
         market_norm = DecisionSignalService._normalize_optional_market(market)
@@ -169,6 +188,13 @@ class DecisionSignalOutcomeService:
                     continue
 
                 fields = self._evaluate_signal_horizon(signal, horizon)
+                if (
+                    fill_missing_bars
+                    and fields.get("eval_status") == "unable"
+                    and fields.get("unable_reason") in BAR_FILL_UNABLE_REASONS
+                    and self._try_fill_daily_bars(signal.stock_code, fields.get("anchor_date"))
+                ):
+                    fields = self._evaluate_signal_horizon(signal, horizon)
                 row, created = self.repo.upsert_outcome(fields)
                 if created:
                     created_count += 1
@@ -563,6 +589,10 @@ class DecisionSignalOutcomeService:
             return self._unable_fields(base, reason="missing_anchor_date", direction_expected=direction)
 
         start_bar = self.stock_repo.get_daily_on_date(code=signal.stock_code, target_date=anchor_date)
+        if start_bar is None and self._is_market_closed_on(signal, anchor_date):
+            # Anchor fell on a market holiday/weekend: the last close on or before
+            # the anchor is the price the signal actually faced.
+            start_bar = self.stock_repo.get_start_daily(code=signal.stock_code, analysis_date=anchor_date)
         start_price = getattr(start_bar, "close", None)
         if start_price is None:
             return self._unable_fields(
@@ -613,6 +643,46 @@ class DecisionSignalOutcomeService:
             "min_low": evaluation.get("min_low"),
             "stock_return_pct": evaluation.get("stock_return_pct"),
         }
+
+    @staticmethod
+    def _is_market_closed_on(signal: DecisionSignalRecord, check_date: date) -> bool:
+        from src.core.trading_calendar import get_market_for_stock, is_market_open
+
+        market = str(signal.market or "").strip().lower() or get_market_for_stock(signal.stock_code)
+        if not market:
+            return False
+        return not is_market_open(market, check_date)
+
+    def _try_fill_daily_bars(self, code: Optional[str], anchor_date: Optional[date]) -> bool:
+        """Fetch and persist daily bars from anchor_date to today; once per code per pass."""
+        code_norm = str(code or "").strip()
+        if not code_norm or anchor_date is None:
+            return False
+        today = date.today()
+        if anchor_date >= today:
+            return False
+        start = anchor_date - timedelta(days=7)
+        fetched_start = self._bar_fill_starts.get(code_norm)
+        if fetched_start is not None and fetched_start <= start:
+            return False
+        self._bar_fill_starts[code_norm] = start
+        try:
+            from data_provider.base import DataFetcherManager
+
+            df, source = DataFetcherManager().get_daily_data(
+                stock_code=code_norm,
+                start_date=start.strftime("%Y-%m-%d"),
+                end_date=today.strftime("%Y-%m-%d"),
+                days=(today - start).days + 10,
+            )
+            if df is None or df.empty:
+                return False
+            db = self._db_manager or DatabaseManager.get_instance()
+            db.save_daily_data(df, code=code_norm, data_source=source)
+            return True
+        except Exception as exc:  # noqa: BLE001 - bar fill is best-effort
+            logger.warning("Decision signal outcome bar fill failed (%s): %s", code_norm, exc)
+            return False
 
     @staticmethod
     def _direction_for_action(action: Optional[str]) -> Optional[str]:

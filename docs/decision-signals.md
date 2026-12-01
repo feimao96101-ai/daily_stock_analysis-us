@@ -226,6 +226,8 @@ P5 通过 sidecar 表保存用户反馈和后验结果，不扩展 `decision_sig
 - `decision_signal_outcomes` 按 `(signal_id, horizon, engine_version)` 幂等保存后验评估结果。
 - 当前 `engine_version=decision-signal-v1`。
 - 后验评估只支持日线可验证的 `1d/3d/5d/10d`；`intraday/swing/long`、非方向动作、缺价和 forward bars 不足会写入 `eval_status=unable` 与明确 `unable_reason`。
+- API 服务（含桌面端后端）启动约 2 分钟后自动执行一次后验回填，之后每 6 小时一次：只处理尚无结果或可重试的 `unable`（缺价/forward bars 不足），本地缺日线时按股票补拉一次行情后再评估；失败只记日志，不影响服务。
+- 信号锚定日为该市场休市日（周末、节假日）时，以锚定日前最近一个交易日收盘价作为起始价；交易日缺 bar 仍记 `missing_anchor_price` 等待重试。
 - 评估时冻结 action、market、market_phase、source_type、source_agent、plan_quality、data_quality_level、holding_state 等统计维度，历史统计不依赖后续 live join。
 
 ## 单票复盘摘要（ReviewMemory）

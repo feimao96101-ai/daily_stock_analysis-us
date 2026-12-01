@@ -569,3 +569,34 @@ def test_rank_candidates_with_metadata_reports_all_invalid_models() -> None:
     assert result.failure_reason == "invalid_response"
     assert result.attempted_models == ["deepseek/deepseek-chat", "openai/gpt-4o"]
     assert len(result.errors) == 2
+
+
+def test_cross_provider_fallback_uses_its_own_key_not_the_primary_key(monkeypatch):
+    from src.services.screening import ranker
+
+    monkeypatch.delenv("LLM_API_KEY", raising=False)
+    monkeypatch.delenv("DEEPSEEK_API_KEYS", raising=False)
+    monkeypatch.setenv("DEEPSEEK_API_KEY", "ds-test-key")
+    same = ranker._credentials_for_model(
+        "gemini/gemini-3.5-flash-lite",
+        primary_model="gemini/gemini-3.6-flash",
+        primary_api_key="gemini-key",
+        primary_base_url="https://gemini.example",
+    )
+    other = ranker._credentials_for_model(
+        "deepseek/deepseek-flash",
+        primary_model="gemini/gemini-3.6-flash",
+        primary_api_key="gemini-key",
+        primary_base_url="https://gemini.example",
+    )
+    assert same == ("gemini-key", "https://gemini.example")
+    assert other == ("ds-test-key", "")
+
+    monkeypatch.delenv("DEEPSEEK_API_KEY")
+    missing = ranker._credentials_for_model(
+        "deepseek/deepseek-flash",
+        primary_model="gemini/gemini-3.6-flash",
+        primary_api_key="gemini-key",
+        primary_base_url="",
+    )
+    assert missing == ("", "")

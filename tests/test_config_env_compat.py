@@ -342,6 +342,35 @@ class ConfigEnvCompatibilityTestCase(unittest.TestCase):
 
     @patch("src.config.setup_env")
     @patch.object(Config, "_parse_litellm_yaml", return_value=[])
+    def test_deepseek_key_becomes_cross_provider_fallback_for_gemini(
+        self,
+        _mock_parse_litellm_yaml,
+        _mock_setup_env,
+    ) -> None:
+        env = {
+            "STOCK_LIST": "AAPL",
+            "GEMINI_API_KEY": "gemini-test-key-12345",
+            "DEEPSEEK_API_KEY": "deepseek-test-key-12345",
+        }
+        with patch.dict(os.environ, env, clear=True):
+            Config._instance = None
+            config = Config._load_from_env()
+        self.assertTrue(config.litellm_model.startswith("gemini/"))
+        self.assertEqual(config.litellm_fallback_models[-1], "deepseek/deepseek-flash")
+
+        with patch.dict(os.environ, {**env, "LITELLM_FALLBACK_MODELS": "gemini/gemini-3.5-flash-lite"}, clear=True):
+            Config._instance = None
+            explicit = Config._load_from_env()
+        self.assertEqual(explicit.litellm_fallback_models, ["gemini/gemini-3.5-flash-lite"])
+
+        with patch.dict(os.environ, {"STOCK_LIST": "AAPL", "DEEPSEEK_API_KEY": "deepseek-test-key-12345"}, clear=True):
+            Config._instance = None
+            deepseek_only = Config._load_from_env()
+        self.assertNotIn("deepseek/deepseek-flash", deepseek_only.litellm_fallback_models)
+        Config._instance = None
+
+    @patch("src.config.setup_env")
+    @patch.object(Config, "_parse_litellm_yaml", return_value=[])
     def test_news_intel_envs_do_not_change_llm_runtime_contract(
         self,
         _mock_parse_litellm_yaml,

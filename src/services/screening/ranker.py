@@ -182,11 +182,17 @@ def rank_candidates_with_metadata(
                 # Keep transport/provider retries scoped to one model here. A
                 # syntactically successful but unusable response must also
                 # advance to the configured fallback model chain.
+                candidate_key, candidate_base_url = _credentials_for_model(
+                    candidate_model,
+                    primary_model=llm_model,
+                    primary_api_key=llm_api_key,
+                    primary_base_url=llm_base_url,
+                )
                 response = _call_llm(
                     attempt_prompt,
-                    llm_api_key,
+                    candidate_key,
                     candidate_model,
-                    llm_base_url,
+                    candidate_base_url,
                     fallback_models=[],
                     temperature=temperature,
                     json_mode=json_mode,
@@ -1114,6 +1120,29 @@ def _call_screening_litellm_completion(
             logger=logger,
             log_label="[Screening LiteLLM]",
         )
+
+
+def _model_provider(model: str) -> str:
+    text = str(model or "").strip()
+    return text.split("/", 1)[0].lower() if "/" in text else "openai"
+
+
+def _credentials_for_model(
+    model: str,
+    *,
+    primary_model: str,
+    primary_api_key: str,
+    primary_base_url: str,
+) -> tuple[str, str]:
+    """Fallback models from another provider (e.g. Gemini -> DeepSeek) must not reuse
+    the primary provider's key and base URL; resolve that provider's own key instead.
+    Channel-matched models still get per-channel credentials in _build_litellm_attempts."""
+    if _model_provider(model) == _model_provider(primary_model):
+        return primary_api_key, primary_base_url
+    from src.services.screening.config import _resolve_llm_api_key
+
+    # Never forward the primary provider's key to a different provider.
+    return _resolve_llm_api_key(model), ""
 
 
 def _build_litellm_attempts(

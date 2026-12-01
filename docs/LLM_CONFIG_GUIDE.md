@@ -145,6 +145,7 @@ LITELLM_MODEL=openai/deepseek-ai/DeepSeek-V3
 DEEPSEEK_API_KEY=sk-xxxxxxxxxxxxxxxx
 ```
 *仅填这一行时，系统默认使用 `deepseek/deepseek-flash`（旧别名 `deepseek/deepseek-v4-flash` 仅临时兼容）。*
+*如果同时填了 `GEMINI_API_KEY` 等其他服务商的 Key、且没有显式设置 `LITELLM_FALLBACK_MODELS`，主模型保持不变，`deepseek/deepseek-flash` 会自动排在备用模型末尾，主模型被限流或失败时接手（个股分析与选股 LLM 重排都生效，备用模型使用 DeepSeek 自己的 Key）。*
 `deepseek-chat` / `deepseek-reasoner` 已被 DeepSeek 官方公告于 2026/07/24 停用，旧配置请迁移；新配置建议通过 Web 快速渠道或显式 `LITELLM_MODEL=deepseek/deepseek-flash` 迁移到 `deepseek-flash` / `deepseek-v4-pro`。
 
 ### 示例 3：使用 Gemini 免费 API

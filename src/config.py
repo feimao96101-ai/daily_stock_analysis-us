@@ -2061,6 +2061,10 @@ class Config:
                 if litellm_model.startswith('gemini/') and _gemini_fallback:
                     _fb = f'gemini/{_gemini_fallback}' if '/' not in _gemini_fallback else _gemini_fallback
                     litellm_fallback_models = [_fb]
+                # A DeepSeek key next to another primary provider becomes the cross-provider
+                # backup (e.g. when Gemini is rate-limited). Explicit fallback lists win.
+                if deepseek_api_keys and litellm_model and not litellm_model.startswith('deepseek/'):
+                    litellm_fallback_models.append('deepseek/deepseek-flash')
 
         generation_backend = (
             os.getenv('GENERATION_BACKEND', LITELLM_BACKEND_ID).strip().lower()

@@ -1,0 +1,44 @@
+{
+  "name": "dsa-mac-launcher",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Personal macOS launcher: wraps the DSA web UI in a window and manages the local .venv backend",
+  "main": "main.js",
+  "scripts": {
+    "dev": "electron .",
+    "test": "node --test tests/*.test.js",
+    "build": "bash scripts/build-mac.sh"
+  },
+  "devDependencies": {
+    "electron": "^45.5.0",
+    "electron-builder": "^26.0.12"
+  },
+  "build": {
+    "appId": "local.dsa.mac-launcher",
+    "productName": "DSA",
+    "directories": {
+      "output": "dist",
+      "buildResources": "build"
+    },
+    "files": [
+      "main.js",
+      "backend.js",
+      "preload.js",
+      "loading.html",
+      "launcher-config.json",
+      "assets/**/*"
+    ],
+    "mac": {
+      "target": "dir",
+      "icon": "build/icon.icns",
+      "identity": null,
+      "category": "public.app-category.finance",
+      "extendInfo": {
+        "LSApplicationCategoryType": "public.app-category.finance"
+      }
+    }
+  },
+  "allowScripts": {
+    "electron": true
+  }
+}

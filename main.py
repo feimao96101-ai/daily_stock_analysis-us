@@ -1489,6 +1489,11 @@ def start_api_server(host: str, port: int, config: Config) -> None:
 
     probe = socket.socket(socket.AF_INET6 if ":" in host else socket.AF_INET, socket.SOCK_STREAM)
     try:
+        if os.name != "nt":
+            # Match uvicorn's SO_REUSEADDR so TIME_WAIT sockets left by a server that
+            # was just stopped are not mistaken for a live listener (a live listener
+            # still fails to bind). Skipped on Windows, where the flag allows stealing.
+            probe.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
         probe.bind((host, port))
     except OSError as exc:
         raise RuntimeError(f"FastAPI port is not available: {host}:{port}") from exc

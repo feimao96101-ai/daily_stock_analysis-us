@@ -327,6 +327,9 @@ class MainScheduleModeTestCase(unittest.TestCase):
         config = self._make_config(log_level="INFO")
 
         class BusySocket:
+            def setsockopt(self, *args):
+                pass
+
             def bind(self, address):
                 raise OSError("address already in use")
 
@@ -341,6 +344,22 @@ class MainScheduleModeTestCase(unittest.TestCase):
         socket_factory.assert_called_once_with(socket.AF_INET, socket.SOCK_STREAM)
         self.assertIn("127.0.0.1:8000", str(caught.exception))
         thread_cls.assert_not_called()
+
+    def test_start_api_server_still_rejects_live_listener_with_reuseaddr_probe(self) -> None:
+        """The SO_REUSEADDR probe tolerates TIME_WAIT but must still see a live listener."""
+        config = self._make_config(log_level="INFO")
+        listener = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+        try:
+            listener.bind(("127.0.0.1", 0))
+            listener.listen(1)
+            busy_port = listener.getsockname()[1]
+            with patch("threading.Thread") as thread_cls:
+                with self.assertRaises(RuntimeError) as caught:
+                    main.start_api_server("127.0.0.1", busy_port, config)
+            self.assertIn(f"127.0.0.1:{busy_port}", str(caught.exception))
+            thread_cls.assert_not_called()
+        finally:
+            listener.close()
 
     def test_start_api_server_fails_when_uvicorn_background_startup_fails(self) -> None:
         config = self._make_config(log_level="INFO")
@@ -363,6 +382,9 @@ class MainScheduleModeTestCase(unittest.TestCase):
             Server = _FakeUvicornServer
 
         class _UnusedSocket:
+            def setsockopt(self, *args):
+                pass
+
             def bind(self, address):
                 pass
 
@@ -404,6 +426,9 @@ class MainScheduleModeTestCase(unittest.TestCase):
                     raise TypeError("install_signal_handlers is unsupported")
 
         class _UnusedSocket:
+            def setsockopt(self, *args):
+                pass
+
             def bind(self, address):
                 pass
 

@@ -132,7 +132,7 @@ describe('BacktestPage', () => {
     expect(screen.getByText('平均模拟收益')).toBeInTheDocument();
   });
 
-  it('explains the wait rule and switches to the position-only view with a small-sample warning', async () => {
+  it('defaults to position-only view with a small-sample warning and switches to all view to explain the wait rule', async () => {
     // Shaped like the real 1-day summary: 87% accuracy driven by wait/flat hits.
     mockGetOverallPerformance.mockResolvedValue(toCamelCase<PerformanceMetrics>({
       ...{
@@ -154,17 +154,10 @@ describe('BacktestPage', () => {
     }));
     render(<BacktestPage />);
 
-    const note = await screen.findByTestId('backtest-direction-note');
-    expect(note).toHaveTextContent('观望 = 次日涨跌在 ±2% 以内即算命中；91 笔命中来自观望（占 96.8%）');
-    expect(note).toHaveTextContent('剔除观望后方向准确率');
-    expect(note).toHaveTextContent('3/3，另有 10 笔落在中性区间未计');
-
+    // 第 1 期口径：有 positionOnly 数据时（含 1 日验证），默认直接展示「仅持仓」口径
+    const panel = await screen.findByTestId('backtest-position-only');
     const positionButton = screen.getByRole('button', { name: '仅持仓' });
-    expect(positionButton).toHaveAttribute('aria-pressed', 'false');
-    fireEvent.click(positionButton);
     expect(positionButton).toHaveAttribute('aria-pressed', 'true');
-
-    const panel = screen.getByTestId('backtest-position-only');
     expect(within(panel).getByRole('alert')).toHaveTextContent('独立样本 3 个，少于 30 个：样本不足，无统计意义');
     expect(within(panel).getByText('持仓笔数').nextSibling).toHaveTextContent('7');
     expect(within(panel).getByText('独立样本数').nextSibling).toHaveTextContent('3');
@@ -172,6 +165,16 @@ describe('BacktestPage', () => {
     expect(within(panel).getByText('每笔平均收益').nextSibling).toHaveTextContent('-0.2%');
     expect(within(panel).getByText('获利因子').nextSibling).toHaveTextContent('0.70');
     expect(screen.queryByTestId('backtest-direction-note')).not.toBeInTheDocument();
+
+    // 切换到「全部（含观望）」对照口径后，展示观望规则与剔除观望后的方向准确率
+    const toggleGroup = positionButton.closest('[role="group"]') as HTMLElement;
+    const allButton = within(toggleGroup).getAllByRole('button').find((btn) => btn !== positionButton)!;
+    fireEvent.click(allButton);
+    expect(positionButton).toHaveAttribute('aria-pressed', 'false');
+    const note = await screen.findByTestId('backtest-direction-note');
+    expect(note).toHaveTextContent('观望 = 次日涨跌在 ±2% 以内即算命中；91 笔命中来自观望（占 96.8%）');
+    expect(note).toHaveTextContent('剔除观望后方向准确率');
+    expect(note).toHaveTextContent('3/3，另有 10 笔落在中性区间未计');
   });
 
   it('shows a rerun hint in the position-only view for summaries without the new fields', async () => {

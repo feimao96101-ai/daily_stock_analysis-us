@@ -12,8 +12,24 @@ import logging
 from typing import List, Optional
 
 from fastapi import APIRouter, HTTPException, Query
+import pandas as pd
 
-from api.v1.schemas.quant import QuantModelResponse, QuantPanelResponse, QuantPanelItem
+from api.v1.schemas.quant import (
+    QuantFactorValidationRequest,
+    QuantFactorValidationResponse,
+    QuantModelResponse,
+    QuantPanelItem,
+    QuantPanelResponse,
+    QuantReturnValidationRequest,
+    QuantReturnValidationResponse,
+    QuantValidationMethodologyResponse,
+)
+from src.quant.validation import (
+    VALIDATION_METHODOLOGY,
+    evaluate_factor_alphalens,
+    evaluate_validation_gate,
+    run_return_series_validation,
+)
 from src.services.quant_factor_service import get_quant_service
 
 logger = logging.getLogger(__name__)
@@ -112,3 +128,82 @@ def get_model_info() -> QuantModelResponse:
         top_features=meta.get("top_features", []),
         caveats=meta.get("caveats", []),
     )
+
+
+@router.get(
+    "/validation/methodology",
+    response_model=QuantValidationMethodologyResponse,
+    summary="量化验证方法论与门禁规范",
+    description="返回第 1 期验证方法规范（Walk-Forward / Monte Carlo / Block Bootstrap / Alphalens / PSR-DSR-PBO）、VectorBT 初筛降级策略与 1 日验证仅持仓口径声明",
+)
+def get_validation_methodology() -> QuantValidationMethodologyResponse:
+    return QuantValidationMethodologyResponse(**VALIDATION_METHODOLOGY)
+
+
+@router.post(
+    "/validation/run",
+    response_model=QuantReturnValidationResponse,
+    summary="运行收益序列统计验证套件",
+    description="对收益序列执行 Walk-Forward + Monte Carlo + Block Bootstrap + PSR/DSR（可选 PBO）检验，并返回统一门禁结论；若 engine=vectorbt 则强制标记为 screening_only。",
+)
+def run_validation_suite(req: QuantReturnValidationRequest) -> QuantReturnValidationResponse:
+    if req.engine.strip().lower() == "vectorbt":
+        gate = evaluate_validation_gate(engine="vectorbt")
+        return QuantReturnValidationResponse(
+            samples=len(req.returns),
+            n_trials=req.n_trials,
+            gate=gate,
+        )
+    try:
+        result = run_return_series_validation(
+            req.returns,
+            is_window=req.is_window,
+            oos_window=req.oos_window,
+            embargo_days=req.embargo_days,
+            wf_mode=req.wf_mode,  # type: ignore[arg-type]
+            mc_trials=req.mc_trials,
+            mc_method=req.mc_method,  # type: ignore[arg-type]
+            bootstrap_n=req.bootstrap_n,
+            bootstrap_block_size=req.bootstrap_block_size,
+            n_trials=req.n_trials,
+            var_sr=req.var_sr,
+            candidate_returns_matrix=req.candidate_returns_matrix,
+            seed=req.seed,
+            periods_per_year=req.periods_per_year,
+        )
+    except ValueError as exc:
+        raise HTTPException(
+            status_code=400,
+            detail={"error": "invalid_validation_input", "message": str(exc)},
+        ) from exc
+    return QuantReturnValidationResponse(**result)
+
+
+@router.post(
+    "/validation/factor",
+    response_model=QuantFactorValidationResponse,
+    summary="运行 Alphalens 风格截面因子验证",
+    description="计算截面 Pearson IC / Spearman RankIC / ICIR / Newey-West t / 分层收益 / 单调性 / Top 分位换手率并返回门禁结论",
+)
+def run_factor_validation(req: QuantFactorValidationRequest) -> QuantFactorValidationResponse:
+    try:
+        factor_df = pd.DataFrame.from_dict(req.factor_values, orient="index")
+        fwd_df = pd.DataFrame.from_dict(req.forward_returns, orient="index")
+        report = evaluate_factor_alphalens(
+            factor_df,
+            fwd_df,
+            n_quantiles=req.n_quantiles,
+            min_cross_section=req.min_cross_section,
+        )
+        gate = evaluate_validation_gate(
+            engine="alphalens_validation_v1",
+            factor_report=report,
+            min_abs_rank_ic=req.min_abs_rank_ic,
+            min_abs_ic_tstat=req.min_abs_ic_tstat,
+        )
+    except ValueError as exc:
+        raise HTTPException(
+            status_code=400,
+            detail={"error": "invalid_factor_validation_input", "message": str(exc)},
+        ) from exc
+    return QuantFactorValidationResponse(factor_report=report, gate=gate)

@@ -64,3 +64,67 @@ class QuantModelResponse(BaseModel):
     alpha_verdict: Optional[Dict[str, Any]] = None
     top_features: List[Dict[str, Any]] = Field(default_factory=list)
     caveats: List[str] = Field(default_factory=list)
+
+
+class QuantValidationMethodologyResponse(BaseModel):
+    version: str
+    phase: str
+    one_day_validation_default_view: str
+    one_day_validation_note: str
+    vectorbt_policy: Dict[str, Any]
+    required_gates: List[Dict[str, Any]]
+
+
+class QuantReturnValidationRequest(BaseModel):
+    returns: List[float] = Field(..., min_length=10, description="按时间排序的每期收益率序列（小数形式，如 0.01 表示 +1%）")
+    engine: str = Field("quant_validation_v1", description="验证来源引擎；若为 vectorbt 将被强制判定为仅初筛")
+    is_window: int = Field(126, ge=5, description="Walk-Forward 样本内窗口长度")
+    oos_window: int = Field(42, ge=3, description="Walk-Forward 样本外窗口长度")
+    embargo_days: int = Field(0, ge=0, description="IS 与 OOS 之间的隔离期天数")
+    wf_mode: str = Field("rolling", description="rolling 或 expanding")
+    mc_trials: int = Field(200, ge=20, le=5000, description="Monte Carlo 随机对照试验次数")
+    mc_method: str = Field("sign_flip", description="sign_flip 或 block_permute")
+    bootstrap_n: int = Field(500, ge=50, le=5000, description="Block Bootstrap 重采样次数")
+    bootstrap_block_size: int = Field(10, ge=1, description="Block Bootstrap 块大小")
+    n_trials: int = Field(1, ge=1, description="独立试错/假设次数（用于 DSR 缩水）")
+    var_sr: Optional[float] = Field(None, ge=0.0, description="各次试验夏普比方差（n_trials > 1 时必填）")
+    candidate_returns_matrix: Optional[List[List[float]]] = Field(
+        None,
+        description="可选：T×N 候选策略收益矩阵，用于计算 CSCV 回测过拟合概率 PBO",
+    )
+    seed: int = Field(42, description="固定随机种子，确保结果可复现")
+    periods_per_year: int = Field(252, ge=1, description="年化周期数（日频为 252）")
+
+
+class QuantReturnValidationResponse(BaseModel):
+    samples: int
+    sharpe_period: Optional[float] = None
+    sharpe_annualized: Optional[float] = None
+    psr: Optional[float] = None
+    dsr: Optional[float] = None
+    n_trials: int
+    pbo: Optional[Dict[str, Any]] = None
+    walk_forward: Optional[Dict[str, Any]] = None
+    monte_carlo: Optional[Dict[str, Any]] = None
+    block_bootstrap: Optional[Dict[str, Any]] = None
+    gate: Dict[str, Any]
+
+
+class QuantFactorValidationRequest(BaseModel):
+    factor_values: Dict[str, Dict[str, Optional[float]]] = Field(
+        ...,
+        description="日期 -> {股票代码: 因子值} 映射（t 日可得值）",
+    )
+    forward_returns: Dict[str, Dict[str, Optional[float]]] = Field(
+        ...,
+        description="日期 -> {股票代码: 远期收益} 映射（严格对应 t 之后收益）",
+    )
+    n_quantiles: int = Field(5, ge=2, le=10, description="分层组数，默认 5 组")
+    min_cross_section: int = Field(10, ge=3, description="每日最少有效截面标的数")
+    min_abs_rank_ic: float = Field(0.02, ge=0.0, description="通过门槛：最小 |RankIC|")
+    min_abs_ic_tstat: float = Field(2.0, ge=0.0, description="通过门槛：最小 |Newey-West t|")
+
+
+class QuantFactorValidationResponse(BaseModel):
+    factor_report: Dict[str, Any]
+    gate: Dict[str, Any]

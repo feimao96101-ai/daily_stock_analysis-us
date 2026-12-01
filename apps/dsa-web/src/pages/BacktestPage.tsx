@@ -276,13 +276,13 @@ const PositionOnlyMetrics: React.FC<{ metrics: PerformanceMetrics; text: Backtes
 const PerformanceCard: React.FC<{ metrics: PerformanceMetrics; title: string; language: UiLanguage }> = ({ metrics, title, language }) => {
   const text = BACKTEST_TEXT[language];
   const phaseText = phaseBreakdownText(metrics, language);
-  const [view, setView] = useState<PerformanceView>('all');
+  const [view, setView] = useState<PerformanceView>(() => (metrics.positionOnly ? 'position' : 'all'));
   return (
     <Card variant="gradient" padding="md" className="animate-fade-in">
       <div className="mb-3 space-y-2">
         <span className="label-uppercase">{title}</span>
         <div className="flex gap-1" role="group" aria-label={text.metricsViewLabel}>
-          {(['all', 'position'] as PerformanceView[]).map((mode) => (
+          {(['position', 'all'] as PerformanceView[]).map((mode) => (
             <button
               key={mode}
               type="button"

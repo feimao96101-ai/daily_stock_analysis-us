@@ -1,7 +1,8 @@
 # Derived from AlphaSift revision 9f522747caafd3c0b1ddb7e14d5cf44c8580b6cf.
 # Licensed under Apache-2.0 and modified for daily_stock_analysis.
-# 趋势质量策略
-name: momentum_quality
+# 趋势质量策略（原 id momentum_quality，与分析技能 strategies/momentum_quality.yaml“动量低波复合因子”重名，
+# 已改名；旧 id 由 screening_service 的兼容映射转到本策略）
+name: trend_quality
 display_name: 趋势质量
 description: 兼顾趋势确认和基本面质量的中线候选发现
 version: "1.1"

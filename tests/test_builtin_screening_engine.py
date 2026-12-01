@@ -122,10 +122,10 @@ def test_bundled_strategies_are_loaded_from_the_internal_package() -> None:
         "capital_heat",
         "dual_low",
         "low_volatility_quality",
-        "momentum_quality",
         "oversold_reversal",
         "quality_value",
         "shrink_pullback",
+        "trend_quality",
         "volume_breakout",
     } | US_CUSTOM_STRATEGIES
     assert strategies["dual_low"].screening.factor_weights["value"] < 0.40

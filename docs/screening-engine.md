@@ -5,7 +5,8 @@ DSA 将选股能力作为主项目的一部分维护。实现参考 [AlphaSift](
 ## 代码边界
 
 - `src/services/screening/`：快照、日 K、策略加载、过滤、评分、风险、LLM 重排与热点实现。
-- `src/services/screening/strategies/`：随 DSA 版本发布的策略 YAML。
+- `src/services/screening/strategies/`：随 DSA 版本发布的选股策略 YAML（硬过滤、因子权重等可执行规则）。
+- 根目录 `strategies/` 是另一类资产：单股分析用的自然语言分析技能（skill）。两者有意分开存放，选股策略通过 `analysis_skills` 引用技能 ID；两边同名的 ID 必须指同一策略（由 `tests/test_strategy_id_alignment.py` 校验）。原选股策略 `momentum_quality`（趋势质量）因与技能“动量低波复合因子”重名已改为 `trend_quality`，旧 ID 请求会自动映射。
 - `src/services/screening/pipeline.py`：筛选流程的直接入口。
 - `src/services/screening_service.py`：DSA 业务编排，直接调用 pipeline，负责配置、数据源上下文、响应归一化、缓存与错误映射。
 - `src/services/screening_funnel_service.py` 从历史运行提取候选，追加到自选或提交分析任务。

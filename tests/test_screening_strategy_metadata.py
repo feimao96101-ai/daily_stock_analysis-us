@@ -28,8 +28,8 @@ def test_screening_strategies_exposes_factor_weights_filters_and_style_offline()
     assert payload["strategy_count"] >= 10
 
     by_id = {item["id"]: item for item in payload["strategies"]}
-    assert "momentum_quality" in by_id
-    mq = by_id["momentum_quality"]
+    assert "trend_quality" in by_id
+    mq = by_id["trend_quality"]
     assert abs(sum(mq["factor_weights"].values()) - 1.0) < 0.01
     assert mq["factor_weights"]["momentum"] > 0.2
     assert len(mq["active_filters"]) > 0

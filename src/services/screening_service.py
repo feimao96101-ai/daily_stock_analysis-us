@@ -1323,6 +1323,7 @@ class ScreeningService:
         _ensure_screening_enabled(self.config)
         _ensure_screening_available_for_use()
         _ensure_supported_market(market)
+        strategy = _resolve_legacy_strategy_id(strategy)
         _ensure_supported_strategy(strategy)
         # An omitted request override means "use the strategy yaml max_output".
         # Resolve it up front so LLM candidate sizing, slicing and the response
@@ -1893,6 +1894,14 @@ def _resolve_strategy_max_output(strategy: str) -> Optional[int]:
             value = item.get("max_output")
             return value if isinstance(value, int) and value > 0 else None
     return None
+
+
+# Screening strategy ids renamed to stop colliding with agent skill ids in strategies/.
+_LEGACY_SCREENING_STRATEGY_IDS = {"momentum_quality": "trend_quality"}
+
+
+def _resolve_legacy_strategy_id(strategy: str) -> str:
+    return _LEGACY_SCREENING_STRATEGY_IDS.get(str(strategy or "").strip(), strategy)
 
 
 def _ensure_supported_strategy(strategy: str) -> None:

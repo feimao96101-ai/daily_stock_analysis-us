@@ -247,6 +247,17 @@ def should_trigger_evidence_debate(
     return False, "consensus_clear"
 
 
+def _has_evidence_value(value: Any) -> bool:
+    """Treat only None and empty text/collections as missing; 0, 0.0 and False are real values."""
+    if value is None:
+        return False
+    if isinstance(value, str):
+        return bool(value.strip())
+    if isinstance(value, (list, tuple, dict, set)):
+        return bool(value)
+    return True
+
+
 def opinion_evidence_id(opinion: AgentOpinion, index: int) -> str:
     return f"{opinion.agent_name or 'unknown'}#{index}"
 
@@ -281,7 +292,7 @@ def build_evidence_debate_brief(
         source_fields.update({
             key: raw_data[key]
             for key in field_names
-            if raw_data.get(key) or (key == "trend_score" and raw_data.get(key) == 0)
+            if _has_evidence_value(raw_data.get(key))
         })
         source_ids = [f"{evidence_id}/{key}" for key in source_fields]
         tool_sources = list(op.source_evidence_ids)

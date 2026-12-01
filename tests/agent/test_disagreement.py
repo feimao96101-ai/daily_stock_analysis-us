@@ -805,3 +805,29 @@ def test_decision_finishing_after_timeout_does_not_trigger_its_own_debate(monkey
     assert result.runtime_facts.evidence_debate_trigger_reason is None
     assert not result.runtime_facts.risk_review_required
     assert result.dashboard["decision_type"] == "buy"
+
+
+def test_debate_brief_keeps_zero_and_false_evidence_values():
+    from src.agent.disagreement import build_evidence_debate_brief
+
+    ctx = AgentContext(query="test", stock_code="600519")
+    ctx.add_opinion(AgentOpinion(
+        agent_name="technical",
+        signal="buy",
+        confidence=0.7,
+        raw_data={"trend_score": 0, "ma_alignment": "", "volume_status": None, "pattern": []},
+    ))
+    ctx.add_opinion(AgentOpinion(
+        agent_name="risk",
+        signal="hold",
+        confidence=0.6,
+        raw_data={"signal_adjustment": 0.0, "risk_level": "low", "flags": False},
+    ))
+
+    brief = build_evidence_debate_brief(ctx, {})
+    tech = brief["bull_arguments"][0]["source_evidence_ids"]
+    risk = brief["risk_agent_inputs"][0]["source_evidence_ids"]
+
+    assert tech == ["technical#0/trend_score"]
+    assert "risk#1/signal_adjustment" in risk
+    assert "risk#1/flags" in risk

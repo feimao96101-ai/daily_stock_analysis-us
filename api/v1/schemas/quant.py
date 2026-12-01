@@ -243,3 +243,49 @@ class QuantMinuteBarsResponse(BaseModel):
     resample: str
     count: int
     bars: List[QuantMinuteBarItem]
+
+
+class QuantRLStatusResponse(BaseModel):
+    torch_version: str
+    gymnasium_version: str
+    stable_baselines3_version: str
+    finrl_installed: bool
+    finrl_x_repo_present: bool
+    finrl_x_repo_path: str
+    supported_algorithms: List[str]
+    execution_policy: Dict[str, Any]
+    registered_models_count: int
+
+
+class QuantRLModelsResponse(BaseModel):
+    total: int
+    models: List[Dict[str, Any]]
+
+
+class QuantRLDryRunRequest(BaseModel):
+    target_weights: Dict[str, float] = Field(..., description="目标仓位权重，如 {'AAPL': 0.2, 'MSFT': 0.2}")
+    latest_prices: Dict[str, float] = Field(..., description="各标的最新价格")
+    current_positions: Dict[str, float] = Field(default_factory=dict, description="当前持仓股数")
+    account_equity: float = Field(100_000.0, gt=0.0)
+    cash_available: Optional[float] = Field(None, ge=0.0)
+    max_order_notional: float = Field(5_000.0, gt=0.0)
+    min_order_notional: float = Field(100.0, ge=0.0)
+    max_single_weight: float = Field(0.35, gt=0.0, le=1.0)
+    max_gross_exposure: float = Field(0.95, gt=0.0, le=1.0)
+    max_portfolio_turnover: float = Field(0.50, gt=0.0, le=2.0)
+    dry_run: bool = Field(True, description="必须为 true；传 false 将被安全红线 403 硬拦截")
+
+
+class QuantRLDryRunResponse(BaseModel):
+    mode: str
+    broker_orders_submitted: int
+    auto_trading_enabled: bool
+    pretrade_risk_passed: bool
+    account_equity: float
+    gross_target_exposure: float
+    estimated_turnover_ratio: float
+    approved_dry_run_orders: int
+    rejected_orders: int
+    portfolio_checks: List[Dict[str, Any]]
+    orders: List[Dict[str, Any]]
+    risk_config: Dict[str, Any]

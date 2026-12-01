@@ -475,3 +475,63 @@ class QuantDatabase:
             d["meta"] = json.loads(d.pop("meta_json", "{}") or "{}")
             out.append(d)
         return out
+
+    # ------------------------------------------------------------------
+    # rl_models (第 3 期)
+    # ------------------------------------------------------------------
+
+    def upsert_rl_model(self, record: Dict[str, Any]) -> None:
+        now = _utc_now_iso()
+        with self.connect() as conn:
+            conn.execute(
+                """
+                INSERT INTO rl_models (
+                    model_id, framework, algorithm, universe, status, artifact_path,
+                    train_start, train_end, eval_metrics_json, risk_config_json,
+                    created_at, updated_at
+                ) VALUES (
+                    :model_id, :framework, :algorithm, :universe, :status, :artifact_path,
+                    :train_start, :train_end, :eval_metrics_json, :risk_config_json,
+                    :created_at, :updated_at
+                )
+                ON CONFLICT(model_id) DO UPDATE SET
+                    framework = excluded.framework,
+                    algorithm = excluded.algorithm,
+                    universe = excluded.universe,
+                    status = excluded.status,
+                    artifact_path = excluded.artifact_path,
+                    train_start = excluded.train_start,
+                    train_end = excluded.train_end,
+                    eval_metrics_json = excluded.eval_metrics_json,
+                    risk_config_json = excluded.risk_config_json,
+                    updated_at = excluded.updated_at
+                """,
+                {
+                    "model_id": str(record["model_id"]),
+                    "framework": str(record.get("framework", "finrl_sb3")),
+                    "algorithm": str(record.get("algorithm", "PPO")),
+                    "universe": str(record.get("universe", "")),
+                    "status": str(record.get("status", "evaluated")),
+                    "artifact_path": record.get("artifact_path"),
+                    "train_start": record.get("train_start"),
+                    "train_end": record.get("train_end"),
+                    "eval_metrics_json": json.dumps(record.get("eval_metrics", {}), ensure_ascii=False),
+                    "risk_config_json": json.dumps(record.get("risk_config", {}), ensure_ascii=False),
+                    "created_at": now,
+                    "updated_at": now,
+                },
+            )
+
+    def list_rl_models(self, limit: int = 50) -> List[Dict[str, Any]]:
+        with self.connect() as conn:
+            rows = conn.execute(
+                "SELECT * FROM rl_models ORDER BY updated_at DESC LIMIT ?",
+                (int(limit),),
+            ).fetchall()
+        out: List[Dict[str, Any]] = []
+        for r in rows:
+            d = dict(r)
+            d["eval_metrics"] = json.loads(d.pop("eval_metrics_json", "{}") or "{}")
+            d["risk_config"] = json.loads(d.pop("risk_config_json", "{}") or "{}")
+            out.append(d)
+        return out

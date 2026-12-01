@@ -28,6 +28,10 @@ from api.v1.schemas.quant import (
     QuantModelResponse,
     QuantPanelItem,
     QuantPanelResponse,
+    QuantRLDryRunRequest,
+    QuantRLDryRunResponse,
+    QuantRLModelsResponse,
+    QuantRLStatusResponse,
     QuantReturnValidationRequest,
     QuantReturnValidationResponse,
     QuantTearsheetRequest,
@@ -37,6 +41,11 @@ from api.v1.schemas.quant import (
 from src.quant.cross_check import run_crosscheck_verification
 from src.quant.minute_adapter import MinuteParquetAdapter
 from src.quant.quant_db import QuantDatabase
+from src.quant.rl_engine import (
+    PreTradeRiskConfig,
+    get_rl_runtime_info,
+    run_alpaca_paper_dry_run,
+)
 from src.quant.validation import (
     VALIDATION_METHODOLOGY,
     build_alphalens_tearsheet,
@@ -402,3 +411,65 @@ def get_minute_bars(
         count=len(bars),
         bars=bars,
     )
+
+
+@router.get(
+    "/rl/status",
+    response_model=QuantRLStatusResponse,
+    summary="强化学习（FinRL + FinRL-X）运行时与安全策略状态",
+    description="返回真实安装的 PyTorch / Gymnasium / Stable-Baselines3 / FinRL / FinRL-X 状态及禁止自动交易声明",
+)
+def get_rl_status() -> QuantRLStatusResponse:
+    info = get_rl_runtime_info()
+    models = QuantDatabase().list_rl_models(limit=200)
+    return QuantRLStatusResponse(**info, registered_models_count=len(models))
+
+
+@router.get(
+    "/rl/models",
+    response_model=QuantRLModelsResponse,
+    summary="查询已登记强化学习模型（data/quant.db）",
+    description="返回 data/quant.db 中 rl_models 表记录的模型元信息、样本外评估结果与盘前风控配置",
+)
+def list_rl_models(limit: int = Query(50, ge=1, le=200)) -> QuantRLModelsResponse:
+    models = QuantDatabase().list_rl_models(limit=limit)
+    return QuantRLModelsResponse(total=len(models), models=models)
+
+
+@router.post(
+    "/rl/dry-run",
+    response_model=QuantRLDryRunResponse,
+    summary="FinRL-X 盘前风控 + Alpaca Paper Dry-Run 推演（严禁自动下单）",
+    description="对目标组合权重执行盘前风控检查并生成模拟单预览；dry_run=false 将被 403 硬拦截，broker_orders_submitted 恒为 0",
+)
+def run_rl_paper_dry_run(req: QuantRLDryRunRequest) -> QuantRLDryRunResponse:
+    cfg = PreTradeRiskConfig(
+        max_order_notional=req.max_order_notional,
+        min_order_notional=req.min_order_notional,
+        max_single_weight=req.max_single_weight,
+        max_gross_exposure=req.max_gross_exposure,
+        max_portfolio_turnover=req.max_portfolio_turnover,
+        require_dry_run=True,
+        auto_trade_allowed=False,
+    )
+    try:
+        report = run_alpaca_paper_dry_run(
+            target_weights=req.target_weights,
+            latest_prices=req.latest_prices,
+            current_positions=req.current_positions,
+            account_equity=req.account_equity,
+            cash_available=req.cash_available,
+            risk_config=cfg,
+            dry_run=req.dry_run,
+        )
+    except PermissionError as exc:
+        raise HTTPException(
+            status_code=403,
+            detail={"error": "auto_trading_forbidden", "message": str(exc)},
+        ) from exc
+    except ValueError as exc:
+        raise HTTPException(
+            status_code=400,
+            detail={"error": "invalid_rl_dry_run_input", "message": str(exc)},
+        ) from exc
+    return QuantRLDryRunResponse(**report)

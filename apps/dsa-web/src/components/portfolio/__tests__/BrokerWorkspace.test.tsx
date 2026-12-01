@@ -25,6 +25,7 @@ describe('BrokerWorkspace', () => {
   beforeEach(() => {
     vi.resetAllMocks();
     localStorage.setItem('dsa.uiLanguage', 'zh');
+    localStorage.removeItem('dsa.portfolio.liveRefresh');
     orderStatus = 'accepted';
     positions = [position];
     vi.mocked(apiClient.get).mockImplementation(async (url: string) => {
@@ -107,6 +108,28 @@ describe('BrokerWorkspace', () => {
     const intentCall = vi.mocked(apiClient.post).mock.calls.find((call) => String(call[0]).endsWith('/intents'));
     expect(intentCall?.[0]).toBe('/api/v1/manual-trading/live/intents');
     expect(intentCall?.[1]).toMatchObject({ symbol: 'AAPL', side: 'sell', quantity: 10 });
+  });
+
+  it('refreshes prices every 5 seconds while live updates are on, and stops when switched off', async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    renderWorkspace();
+    const row = (await screen.findByText('AAPL', { selector: 'td' })).closest('tr') as HTMLTableRowElement;
+    expect(within(row).getByText('160.0000')).toBeInTheDocument();
+    expect(screen.getByText(/^最后更新 /)).toBeInTheDocument();
+
+    positions = [{ ...position, current_price: '165', market_value: '1650', unrealized_pl: '150', unrealized_plpc: '0.1' }];
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(5100);
+    });
+    await waitFor(() => expect(within(row).getByText('165.0000')).toBeInTheDocument());
+
+    fireEvent.click(screen.getByRole('switch', { name: '实时更新' }));
+    expect(localStorage.getItem('dsa.portfolio.liveRefresh')).toBe('off');
+    const callsBefore = vi.mocked(apiClient.get).mock.calls.length;
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(15000);
+    });
+    expect(vi.mocked(apiClient.get).mock.calls.length).toBe(callsBefore);
   });
 
   it('shows the connect panel when the broker mode is not configured', async () => {

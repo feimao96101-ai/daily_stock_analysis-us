@@ -54,6 +54,17 @@ const FINAL_ORDER_STATUSES = new Set(['filled', 'canceled', 'cancelled', 'expire
 const TICKER_PATTERN = /^[A-Z]{1,5}(?:[.-][A-Z])?$/;
 const TRACK_INTERVAL_MS = 2000;
 const TRACK_MAX_POLLS = 30;
+/** Live refresh cadence while the page is visible. */
+export const LIVE_REFRESH_INTERVAL_MS = 5000;
+const LIVE_REFRESH_STORAGE_KEY = 'dsa.portfolio.liveRefresh';
+
+function readLiveRefreshPreference(): boolean {
+  try {
+    return window.localStorage.getItem(LIVE_REFRESH_STORAGE_KEY) !== 'off';
+  } catch {
+    return true;
+  }
+}
 
 const TEXT = {
   zh: {
@@ -103,6 +114,11 @@ const TEXT = {
     cancel: '取消',
     submitted: '订单已提交到券商，正在跟踪成交。',
     atMarket: '市价',
+    liveRefresh: '实时更新',
+    liveRefreshHint: '每 5 秒自动刷新持仓、现价和盈亏（页面在后台时暂停）',
+    lastUpdated: '最后更新 {time}',
+    notUpdated: '尚未更新',
+    refreshNow: '立即刷新',
     advanced: '高级：撤单、改价、按 AI 信号下单',
   },
   en: {
@@ -152,6 +168,11 @@ const TEXT = {
     cancel: 'Cancel',
     submitted: 'Order sent to the broker; tracking the fill.',
     atMarket: 'market',
+    liveRefresh: 'Live updates',
+    liveRefreshHint: 'Refresh positions, prices and P/L every 5 seconds (paused while the page is hidden)',
+    lastUpdated: 'Updated {time}',
+    notUpdated: 'Not updated yet',
+    refreshNow: 'Refresh now',
     advanced: 'Advanced: cancel, reprice, order from AI signals',
   },
 } as const;
@@ -200,6 +221,8 @@ export const BrokerWorkspace: React.FC<{ mode: BrokerMode; language: Language }>
   const [tracking, setTracking] = useState<{ id: string; symbol: string } | null>(null);
   const [analyzing, setAnalyzing] = useState<Record<string, boolean>>({});
   const [advancedOpen, setAdvancedOpen] = useState(false);
+  const [liveRefresh, setLiveRefresh] = useState(readLiveRefreshPreference);
+  const [lastUpdated, setLastUpdated] = useState<Date | null>(null);
   const requestSeqRef = useRef(0);
 
   const load = useCallback(async (options: { quiet?: boolean } = {}) => {
@@ -225,6 +248,7 @@ export const BrokerWorkspace: React.FC<{ mode: BrokerMode; language: Language }>
       setPositions(positionsData);
       setOrders(ordersData);
       setError('');
+      setLastUpdated(new Date());
       return ordersData;
     } catch (err) {
       if (seq === requestSeqRef.current) setError(getParsedApiError(err).message);
@@ -239,6 +263,25 @@ export const BrokerWorkspace: React.FC<{ mode: BrokerMode; language: Language }>
     setNotice('');
     void load();
   }, [load]);
+
+  // Live updates: quiet refresh on a fixed cadence while the page is visible.
+  // Fill tracking already polls faster, so live refresh pauses while it runs.
+  useEffect(() => {
+    if (!liveRefresh || !configured || tracking) return undefined;
+    const timer = window.setInterval(() => {
+      if (document.visibilityState === 'visible') void load({ quiet: true });
+    }, LIVE_REFRESH_INTERVAL_MS);
+    return () => window.clearInterval(timer);
+  }, [liveRefresh, configured, tracking, load]);
+
+  const toggleLiveRefresh = (enabled: boolean) => {
+    setLiveRefresh(enabled);
+    try {
+      window.localStorage.setItem(LIVE_REFRESH_STORAGE_KEY, enabled ? 'on' : 'off');
+    } catch {
+      // Preference simply resets on the next visit when storage is unavailable.
+    }
+  };
 
   // After a submission, poll the broker until the order reaches a final state.
   useEffect(() => {
@@ -343,6 +386,29 @@ export const BrokerWorkspace: React.FC<{ mode: BrokerMode; language: Language }>
       ) : notice ? (
         <InlineAlert variant="success" message={notice} />
       ) : null}
+
+      <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-white/10 bg-white/[0.02] px-3 py-2 text-xs">
+        <label className="flex items-center gap-2 text-foreground" title={text.liveRefreshHint}>
+          <input
+            type="checkbox"
+            role="switch"
+            checked={liveRefresh}
+            onChange={(event) => toggleLiveRefresh(event.target.checked)}
+          />
+          <span className={`inline-block h-2 w-2 rounded-full ${liveRefresh ? 'animate-pulse bg-emerald-400' : 'bg-white/30'}`} aria-hidden="true" />
+          {text.liveRefresh}
+        </label>
+        <span className="flex items-center gap-2 text-secondary">
+          <span aria-live="polite">
+            {lastUpdated
+              ? fill(text.lastUpdated, { time: lastUpdated.toLocaleTimeString(language === 'zh' ? 'zh-CN' : 'en-US', { hour12: false }) })
+              : text.notUpdated}
+          </span>
+          <button type="button" className="btn-secondary !px-2 !py-1 !text-xs" disabled={loading} onClick={() => void load({ quiet: true })}>
+            {text.refreshNow}
+          </button>
+        </span>
+      </div>
 
       <section className="grid grid-cols-1 md:grid-cols-3 gap-3">
         <Card variant="gradient" padding="md">

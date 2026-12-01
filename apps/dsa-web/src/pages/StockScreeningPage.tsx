@@ -797,6 +797,16 @@ const formatHotspotMetric = (language: UiLanguage, value: unknown, digits = 1) =
   return formatted === '-' ? SCREENING_TEXT[language].watching : formatted;
 };
 
+// Trend/persistence come from board-heat history; with fewer than 2 observations
+// the backend reports 0.0, which is "no data", not a real reading.
+const HOTSPOT_HISTORY_MIN_OBSERVATIONS = 2;
+
+const hasHotspotHistory = (item: ScreeningHotspot) =>
+  typeof item.observations === 'number' && item.observations >= HOTSPOT_HISTORY_MIN_OBSERVATIONS;
+
+const formatHotspotHistoryMetric = (language: UiLanguage, item: ScreeningHotspot, value: unknown) =>
+  hasHotspotHistory(item) ? formatHotspotMetric(language, value) : SCREENING_TEXT[language].hotspotHistoryNoData;
+
 const getHotspotLeadersText = (language: UiLanguage, item: ScreeningHotspot) => {
   const leaders = (item.leaders || []).map((value) => String(value).trim()).filter(Boolean);
   if (leaders.length > 0) {
@@ -1825,7 +1835,7 @@ const StockScreeningPage: React.FC = () => {
                 </div>
                 <div className="mt-4 grid max-w-[72%] gap-1 text-[11px] text-secondary-text">
                   <span>{copy.change} <strong className="font-semibold text-foreground">{formatHotspotMetric(language, item.changePct)}%</strong></span>
-                  <span>{copy.trend} <strong className="font-semibold text-foreground">{formatHotspotMetric(language, item.trendScore)}</strong> {copy.persistenceLabel} <strong className="font-semibold text-foreground">{formatHotspotMetric(language, item.persistenceScore)}</strong></span>
+                  <span title={hasHotspotHistory(item) ? undefined : copy.hotspotHistoryNoDataHint}>{copy.trend} <strong className="font-semibold text-foreground">{formatHotspotHistoryMetric(language, item, item.trendScore)}</strong> {copy.persistenceLabel} <strong className="font-semibold text-foreground">{formatHotspotHistoryMetric(language, item, item.persistenceScore)}</strong></span>
                   <span>{getHotspotSampleText(language, item)} {copy.leaderLabel} {getHotspotLeadersText(language, item)}</span>
                 </div>
                 <div className="absolute bottom-3 right-3 opacity-95 transition-transform group-hover:scale-105">

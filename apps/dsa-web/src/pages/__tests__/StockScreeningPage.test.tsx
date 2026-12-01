@@ -376,7 +376,11 @@ describe('StockScreeningPage', () => {
     fireEvent.click(screen.getByRole('button', { name: /刷新热点题材/ }));
 
     await waitFor(() => expect(getHotspots).toHaveBeenCalledWith({ top: 11, refresh: true }));
-    fireEvent.click(await screen.findByRole('button', { name: /AI算力/ }));
+    const hotspotCard = await screen.findByRole('button', { name: /AI算力/ });
+    // No board-heat history (observations missing): trend/persistence are "no data", not 0.
+    expect(hotspotCard).toHaveTextContent(/无数据.*无数据/);
+    expect(hotspotCard).not.toHaveTextContent('12.0');
+    fireEvent.click(hotspotCard);
     await waitFor(() => expect(getHotspotDetail).toHaveBeenCalledWith({ topic: 'AI算力', refresh: false }));
     await waitFor(() => expect(screen.getAllByText('AI算力').length).toBeGreaterThan(0));
     expect(screen.getByText('强势领先')).toBeInTheDocument();

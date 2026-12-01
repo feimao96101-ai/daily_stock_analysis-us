@@ -699,6 +699,70 @@ describe('PortfolioPage FX refresh', () => {
     expect(dashboard.queryByText('暴露不可用')).not.toBeInTheDocument();
   });
 
+  it('prefills the trade form from holdings board quick actions without submitting', async () => {
+    getSnapshot.mockImplementation(async ({ accountId }: { accountId?: number } = {}) => makeSnapshot({
+      accountId: accountId ?? 1,
+      positions: [makePosition({ symbol: '600519', quantity: 300, lastPrice: 1600 })],
+    }));
+
+    render(<PortfolioPage />);
+    await waitForInitialLoad();
+    const row = (await screen.findByText('600519', { selector: 'td' })).closest('tr') as HTMLTableRowElement;
+
+    fireEvent.click(within(row).getByRole('button', { name: '清仓' }));
+
+    expect(await screen.findByPlaceholderText('数量（必填）')).toHaveValue(300);
+    expect(screen.getByPlaceholderText('股票代码（例如 600519）')).toHaveValue('600519');
+    expect(screen.getByPlaceholderText('成交价（必填）')).toHaveValue(1600);
+    expect(screen.getByText(/预填清仓交易/)).toBeInTheDocument();
+    expect(createTrade).not.toHaveBeenCalled();
+
+    fireEvent.click(within(row).getByRole('button', { name: '加仓' }));
+    expect(screen.getByPlaceholderText('数量（必填）')).toHaveValue(null);
+    expect(screen.getByText(/预填加仓交易/)).toBeInTheDocument();
+  });
+
+  it('filters and searches holdings on the board', async () => {
+    getSnapshot.mockImplementation(async ({ accountId }: { accountId?: number } = {}) => makeSnapshot({
+      accountId: accountId ?? 1,
+      positions: [
+        makePosition({ symbol: '600519', unrealizedPnlBase: 100, unrealizedPnlPct: 6.67 }),
+        makePosition({ symbol: '000001', marketValueBase: 400, unrealizedPnlBase: -50, unrealizedPnlPct: -11.1 }),
+      ],
+    }));
+
+    render(<PortfolioPage />);
+    await waitForInitialLoad();
+    await screen.findByText('000001', { selector: 'td' });
+    expect(screen.getByText('盈利 1 · 亏损 1')).toBeInTheDocument();
+    expect(screen.getByText('80.0%')).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole('button', { name: '亏损' }));
+    expect(screen.queryByText('600519', { selector: 'td' })).not.toBeInTheDocument();
+    expect(screen.getByText('000001', { selector: 'td' })).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole('button', { name: '全部' }));
+    fireEvent.change(screen.getByLabelText('搜索代码或账户'), { target: { value: '9999' } });
+    expect(screen.getByText('没有符合条件的持仓')).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: '清除筛选' }));
+    expect(screen.getByText('600519', { selector: 'td' })).toBeInTheDocument();
+  });
+
+  it('offers entry shortcuts in the empty holdings state and onboarding without accounts', async () => {
+    render(<PortfolioPage />);
+    await waitForInitialLoad();
+    expect(await screen.findByRole('button', { name: '录入第一笔交易' })).toBeInTheDocument();
+    expect(screen.getAllByRole('button', { name: '导入 CSV' }).length).toBeGreaterThan(0);
+    expect(screen.queryByText('三步建立你的持仓看板')).not.toBeInTheDocument();
+  });
+
+  it('shows onboarding steps when no account exists', async () => {
+    getAccounts.mockResolvedValue({ accounts: [] });
+    render(<PortfolioPage />);
+    expect(await screen.findByText('三步建立你的持仓看板')).toBeInTheDocument();
+    expect(screen.queryByText('持仓看板')).not.toBeInTheDocument();
+  });
+
   it('labels unavailable exposure in English when FX evidence is stale', async () => {
     renderEnglishPage();
     await waitForInitialLoad();
@@ -1919,20 +1983,23 @@ describe('PortfolioPage FX refresh', () => {
     const cnRowCells = within(cnRow as HTMLTableRowElement).getAllByRole('cell');
     const msftRowCells = within(msftRow as HTMLTableRowElement).getAllByRole('cell');
     const aaplRowCells = within(aaplRow as HTMLTableRowElement).getAllByRole('cell');
+    // Columns from the right: actions, signal, weight, return %, P/L.
+    const PNL_COL = 5;
+    const PCT_COL = 4;
     // Positive PnL & PnL% -> red-up (text-price-up)
-    expect(hkRowCells.at(-4)).toHaveClass('text-price-up');
-    expect(hkRowCells.at(-3)).toHaveClass('text-price-up');
+    expect(hkRowCells.at(-PNL_COL)).toHaveClass('text-price-up');
+    expect(hkRowCells.at(-PCT_COL)).toHaveClass('text-price-up');
     // Negative PnL & PnL% -> green-down (text-price-down)
-    expect(cnRowCells.at(-4)).toHaveClass('text-price-down');
-    expect(cnRowCells.at(-3)).toHaveClass('text-price-down');
+    expect(cnRowCells.at(-PNL_COL)).toHaveClass('text-price-down');
+    expect(cnRowCells.at(-PCT_COL)).toHaveClass('text-price-down');
     // Zero PnL & PnL% -> neutral (neither price-up nor price-down)
-    expect(msftRowCells.at(-4)).not.toHaveClass('text-price-up');
-    expect(msftRowCells.at(-4)).not.toHaveClass('text-price-down');
-    expect(msftRowCells.at(-3)).not.toHaveClass('text-price-up');
-    expect(msftRowCells.at(-3)).not.toHaveClass('text-price-down');
+    expect(msftRowCells.at(-PNL_COL)).not.toHaveClass('text-price-up');
+    expect(msftRowCells.at(-PNL_COL)).not.toHaveClass('text-price-down');
+    expect(msftRowCells.at(-PCT_COL)).not.toHaveClass('text-price-up');
+    expect(msftRowCells.at(-PCT_COL)).not.toHaveClass('text-price-down');
     // Missing price -> muted text-secondary
-    expect(aaplRowCells.at(-4)).toHaveClass('text-secondary');
-    expect(aaplRowCells.at(-3)).toHaveClass('text-secondary');
+    expect(aaplRowCells.at(-PNL_COL)).toHaveClass('text-secondary');
+    expect(aaplRowCells.at(-PCT_COL)).toHaveClass('text-secondary');
   });
 
   it('loads latest active signals for holdings without scanning paginated signal lists', async () => {

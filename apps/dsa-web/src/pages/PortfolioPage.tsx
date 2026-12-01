@@ -8,6 +8,8 @@ import type { ParsedApiError } from '../api/error';
 import { getParsedApiError } from '../api/error';
 import { ApiErrorAlert, Card, Badge, ConfirmDialog, EmptyState, InlineAlert, StatusDot } from '../components/common';
 import { TradingPanel } from '../components/portfolio/TradingPanel';
+import { HoldingsBoard, HoldingsOnboarding } from '../components/portfolio/HoldingsBoard';
+import type { HoldingsJumpTarget, QuickTradeMode } from '../components/portfolio/HoldingsBoard';
 import { PortfolioSignalSummary } from '../components/decision-signals/DecisionSignalDisplay';
 import { useUiLanguage } from '../contexts/UiLanguageContext';
 import { formatUiText } from '../i18n/uiText';
@@ -20,14 +22,10 @@ import {
   formatCorporateActionLabel,
   formatMoney,
   formatPct,
-  formatPositionMoney,
-  formatPositionPrice,
   formatSideLabel,
-  formatSignedPct,
   getCsvCommitVariant,
   getCsvParseVariant,
   getFxRefreshFeedbackVariant,
-  getPositionPriceLabel,
   getTodayIso,
   hasPositionPrice,
 } from '../utils/portfolioFormat';
@@ -64,14 +62,6 @@ const FALLBACK_BROKERS: PortfolioImportBrokerItem[] = [
   { broker: 'citic', aliases: ['zhongxin'], displayName: '中信' },
   { broker: 'cmb', aliases: ['cmbchina', 'zhaoshang'], displayName: '招商' },
 ];
-
-/** 收益/收益率沿用 A 股习惯：红涨绿跌，0 保持中性。 */
-function getPnlToneClass(value: number | null | undefined): string {
-  if (value === null || value === undefined || !Number.isFinite(value) || value === 0) {
-    return '';
-  }
-  return value > 0 ? 'text-price-up' : 'text-price-down';
-}
 
 type AccountOption = 'all' | number;
 type EventType = 'trade' | 'cash' | 'corporate';
@@ -1292,6 +1282,51 @@ const PortfolioPage: React.FC = () => {
     }
   };
 
+  const tradeEntryRef = useRef<HTMLDivElement | null>(null);
+  const csvEntryRef = useRef<HTMLDivElement | null>(null);
+  const tradeQuantityInputRef = useRef<HTMLInputElement | null>(null);
+  const [quickTradeHint, setQuickTradeHint] = useState<string | null>(null);
+
+  const scrollToEntry = (target: HoldingsJumpTarget) => {
+    const node = target === 'trade' ? tradeEntryRef.current : csvEntryRef.current;
+    // jsdom does not implement scrollIntoView.
+    node?.scrollIntoView?.({ behavior: 'smooth', block: 'start' });
+  };
+
+  const handleJumpToEntry = (target: HoldingsJumpTarget) => {
+    // Writes need a concrete account; pick it automatically when there is only one.
+    if (selectedAccount === 'all' && accounts.length === 1) {
+      setSelectedAccount(accounts[0].id);
+    }
+    setQuickTradeHint(null);
+    scrollToEntry(target);
+  };
+
+  const handleQuickTrade = (row: FlatPosition, mode: QuickTradeMode) => {
+    if (selectedAccount !== row.accountId) {
+      setSelectedAccount(row.accountId);
+    }
+    const priced = hasPositionPrice(row);
+    updateTradeForm((prev) => ({
+      ...prev,
+      symbol: row.symbol,
+      tradeDate: getTodayIso(),
+      side: mode === 'add' ? 'buy' : 'sell',
+      quantity: mode === 'close' ? String(row.quantity) : '',
+      price: priced ? String(row.lastPrice) : '',
+      tradeUid: '',
+      note: '',
+    }));
+    const actionLabel = language === 'zh'
+      ? { add: '加仓', reduce: '减仓', close: '清仓' }[mode]
+      : { add: 'add to', reduce: 'reduce', close: 'close' }[mode];
+    setQuickTradeHint(language === 'zh'
+      ? `已为 ${row.accountName} 的 ${row.symbol} 预填${actionLabel}交易，请核对数量和成交价后点击“提交交易”。`
+      : `Prefilled a trade to ${actionLabel} ${row.symbol} in ${row.accountName}. Check quantity and price, then submit.`);
+    scrollToEntry('trade');
+    window.setTimeout(() => tradeQuantityInputRef.current?.focus(), 0);
+  };
+
   const sectorPieData = useMemo(() => {
     if (!riskAvailability.sectorConcentration) return [];
     return getClassifiedSectorRows(risk)
@@ -1356,6 +1391,7 @@ const PortfolioPage: React.FC = () => {
           tradeUid: '',
           note: '',
         }));
+        setQuickTradeHint(null);
       }
       if (activeQueryAccountIdRef.current === submittedAccountId || activeQueryAccountIdRef.current === undefined) {
         await refreshPortfolioDataRef.current();
@@ -1944,6 +1980,8 @@ const PortfolioPage: React.FC = () => {
         />
       ) : null}
 
+      {!hasAccounts && !isLoading ? <HoldingsOnboarding language={language} /> : null}
+
       {(showCreateAccount || !hasAccounts) ? (
         <Card padding="md">
           <div className="flex items-center justify-between gap-2">
@@ -2082,111 +2120,35 @@ const PortfolioPage: React.FC = () => {
         </Card>
       </section>
 
-      <section className="grid grid-cols-1 xl:grid-cols-3 gap-3">
-        <Card className="xl:col-span-2" padding="md">
-          <div className="flex items-center justify-between mb-3">
-            <h2 className="text-sm font-semibold text-foreground">{text.positionsTitle}</h2>
-            <span className="text-xs text-secondary">{formatUiText(text.countItems, { count: positionCount })}</span>
-          </div>
-          {portfolioSignalsWarning ? (
-            <InlineAlert
-              variant="warning"
-              title={t('decisionSignals.portfolioWarningTitle')}
-              message={portfolioSignalsWarning}
-              className="mb-3 rounded-xl px-3 py-2 text-xs shadow-none"
-            />
-          ) : null}
-          {snapshot === null ? (
-            <EmptyState
-              title={isLoading ? text.refreshing : riskDashboardText.snapshotUnavailable}
-              description={riskDashboardText.snapshotUnavailableDescription}
-              className="border-none bg-transparent px-4 py-8 shadow-none"
-            />
-          ) : positionRows.length === 0 ? (
-            <EmptyState
-              title={text.noPositionsTitle}
-              description={text.noPositionsDescription}
-              className="border-none bg-transparent px-4 py-8 shadow-none"
-            />
-          ) : (
-            <div className="overflow-x-auto">
-              <table className="min-w-[860px] w-full text-sm">
-                <thead className="text-xs text-secondary border-b border-white/10">
-                  <tr>
-                    <th className="text-left py-2 pr-2">{text.account}</th>
-                    <th className="text-left py-2 pr-2">{text.code}</th>
-                    <th className="text-right py-2 pr-2">{text.quantity}</th>
-                    <th className="text-right py-2 pr-2">{text.avgCost}</th>
-                    <th className="text-right py-2 pr-2">{text.lastPrice}</th>
-                    <th className="text-right py-2 pr-2">{text.marketValue}</th>
-                    <th className="text-right py-2 pr-3">{text.unrealizedPnl}</th>
-                    <th className="text-right py-2 pr-3">{text.returnPct}</th>
-                    <th className="min-w-[9rem] text-right py-2 pr-3">{t('decisionSignals.portfolioColumn')}</th>
-                    <th className="w-20 text-right py-2">{text.action}</th>
-                  </tr>
-                </thead>
-                <tbody>
-                  {positionRows.map((row) => {
-                    const rowKey = `${row.accountId}-${row.symbol}-${row.market}`;
-                    const analyzing = Boolean(analyzingPositionKeys[rowKey]);
-                    const signal = signalByPositionKey.get(rowKey);
-                    return (
-                    <tr key={rowKey} className="border-b border-white/5">
-                      <td className="py-2 pr-2 text-secondary">{row.accountName}</td>
-                      <td className="py-2 pr-2 font-mono text-foreground">{row.symbol}</td>
-                      <td className="py-2 pr-2 text-right">{row.quantity.toFixed(2)}</td>
-                      <td className="py-2 pr-2 text-right">{row.avgCost.toFixed(4)}</td>
-                      <td className="py-2 pr-2 text-right">
-                        <div>{formatPositionPrice(row)}</div>
-                        <div className={`text-[11px] ${hasPositionPrice(row) ? 'text-secondary' : 'text-warning'}`}>
-                          {getPositionPriceLabel(row)}
-                        </div>
-                      </td>
-                      <td className="py-2 pr-2 text-right">{formatPositionMoney(row.marketValueBase, row)}</td>
-                      <td
-                        className={`py-2 pr-3 text-right ${
-                          hasPositionPrice(row)
-                            ? getPnlToneClass(row.unrealizedPnlBase)
-                            : 'text-secondary'
-                        }`}
-                      >
-                        {formatPositionMoney(row.unrealizedPnlBase, row)}
-                      </td>
-                      <td
-                        className={`py-2 pr-3 text-right ${
-                          hasPositionPrice(row) && row.unrealizedPnlPct !== null && row.unrealizedPnlPct !== undefined
-                            ? getPnlToneClass(row.unrealizedPnlPct)
-                            : 'text-secondary'
-                        }`}
-                      >
-                        {formatSignedPct(row.unrealizedPnlPct)}
-                      </td>
-                      <td className="py-2 pr-3 text-right align-top">
-                        <PortfolioSignalSummary item={signal} loading={portfolioSignalsLoading} />
-                      </td>
-                      <td className="py-2 text-right">
-                        <button
-                          type="button"
-                          onClick={() => void handleAnalyzePosition(row)}
-                          disabled={analyzing}
-                          className="btn-secondary px-2 py-1 text-xs disabled:cursor-wait disabled:opacity-60"
-                        >
-                          {analyzing ? text.submitting : text.analyze}
-                        </button>
-                      </td>
-                    </tr>
-                    );
-                  })}
-                </tbody>
-              </table>
-            </div>
-          )}
-        </Card>
+      <HoldingsBoard
+        language={language}
+        rows={positionRows}
+        snapshot={snapshot}
+        isLoading={isLoading}
+        signalColumnTitle={t('decisionSignals.portfolioColumn')}
+        renderSignal={(rowKey) => (
+          <PortfolioSignalSummary item={signalByPositionKey.get(rowKey)} loading={portfolioSignalsLoading} />
+        )}
+        analyzingKeys={analyzingPositionKeys}
+        onAnalyze={(row) => void handleAnalyzePosition(row)}
+        onQuickTrade={handleQuickTrade}
+        onJump={handleJumpToEntry}
+        notice={portfolioSignalsWarning ? (
+          <InlineAlert
+            variant="warning"
+            title={t('decisionSignals.portfolioWarningTitle')}
+            message={portfolioSignalsWarning}
+            className="rounded-xl px-3 py-2 text-xs shadow-none"
+          />
+        ) : null}
+      />
 
+      <section>
         <Card padding="md">
           <h2 className="text-sm font-semibold text-foreground mb-3">
             {concentrationMode === 'sector' ? text.sectorConcentration : text.positionConcentrationFallback}
           </h2>
+          <div className="grid grid-cols-1 md:grid-cols-[minmax(0,1fr)_260px] gap-3 items-center">
           {concentrationPieData.length > 0 ? (
             <div className="h-64">
               <ResponsiveContainer width="100%" height="100%">
@@ -2208,10 +2170,11 @@ const PortfolioPage: React.FC = () => {
               className="border-none bg-transparent px-4 py-10 shadow-none"
             />
           )}
-          <div className="mt-3 text-xs text-secondary space-y-1">
+          <div className="text-xs text-secondary space-y-1">
             <div>{text.displayScope}: {concentrationMode === 'sector' ? text.sectorDimension : text.positionDimensionFallback}</div>
             <div>{text.sectorAlert}: {riskAvailability.sectorConcentration ? (risk?.sectorConcentration?.alert ? text.yes : text.no) : riskDashboardText.unavailable}</div>
             <div>{text.topWeight}: {formatPct(concentrationTopWeight)}</div>
+          </div>
           </div>
         </Card>
       </section>
@@ -2326,8 +2289,16 @@ const PortfolioPage: React.FC = () => {
       </section>
 
       <section className="grid grid-cols-1 xl:grid-cols-3 gap-3">
+        <div ref={tradeEntryRef} className="scroll-mt-4">
         <Card padding="md">
           <h3 className="text-sm font-semibold text-foreground mb-3">手工录入：交易</h3>
+          {quickTradeHint ? (
+            <InlineAlert
+              variant="info"
+              className="mb-2 rounded-lg px-2 py-1 text-xs shadow-none"
+              message={quickTradeHint}
+            />
+          ) : null}
           <form className="space-y-2" onSubmit={handleTradeSubmit}>
             <input className={PORTFOLIO_INPUT_CLASS} placeholder="股票代码（例如 600519）" value={tradeForm.symbol}
               onChange={(e) => updateTradeForm((prev) => ({ ...prev, symbol: e.target.value }))} required />
@@ -2341,7 +2312,7 @@ const PortfolioPage: React.FC = () => {
               </select>
             </div>
             <div className="grid grid-cols-2 gap-2">
-              <input className={PORTFOLIO_INPUT_CLASS} type="number" min="0" step="0.0001" placeholder="数量（必填）" value={tradeForm.quantity}
+              <input ref={tradeQuantityInputRef} className={PORTFOLIO_INPUT_CLASS} type="number" min="0" step="0.0001" placeholder="数量（必填）" value={tradeForm.quantity}
                 onChange={(e) => updateTradeForm((prev) => ({ ...prev, quantity: e.target.value }))} required />
               <input className={PORTFOLIO_INPUT_CLASS} type="number" min="0" step="0.0001" placeholder="成交价（必填）" value={tradeForm.price}
                 onChange={(e) => updateTradeForm((prev) => ({ ...prev, price: e.target.value }))} required />
@@ -2356,6 +2327,7 @@ const PortfolioPage: React.FC = () => {
             <button type="submit" className="btn-secondary w-full" disabled={!writableAccountId || tradeSubmitting}>提交交易</button>
           </form>
         </Card>
+        </div>
 
         <Card padding="md">
           <h3 className="text-sm font-semibold text-foreground mb-3">手工录入：资金流水</h3>
@@ -2406,6 +2378,7 @@ const PortfolioPage: React.FC = () => {
       </section>
 
       <section className="grid grid-cols-1 xl:grid-cols-2 gap-3">
+        <div ref={csvEntryRef} className="scroll-mt-4">
         <Card padding="md">
           <h3 className="text-sm font-semibold text-foreground mb-3">券商 CSV 导入</h3>
           <div className="space-y-2">
@@ -2461,6 +2434,7 @@ const PortfolioPage: React.FC = () => {
             ) : null}
           </div>
         </Card>
+        </div>
 
         <Card padding="md">
           <h3 className="text-sm font-semibold text-foreground mb-3">事件记录</h3>

@@ -179,3 +179,67 @@ class QuantCrosscheckRequest(BaseModel):
 class QuantCrosscheckResponse(BaseModel):
     crosscheck: Dict[str, Any]
     gate: Dict[str, Any]
+
+
+class QuantFactorRegistryItem(BaseModel):
+    factor_id: str
+    name: str
+    source: str
+    family: str
+    role: str
+    ic_status: str
+    screening_eligible: bool
+    eval_horizon_days: Optional[int] = None
+    n_periods: Optional[int] = None
+    pearson_ic_mean: Optional[float] = None
+    rank_ic_mean: Optional[float] = None
+    rank_ic_std: Optional[float] = None
+    rank_icir: Optional[float] = None
+    rank_ic_nw_tstat: Optional[float] = None
+    top_minus_bottom_mean: Optional[float] = None
+    quantile_monotonicity: Optional[float] = None
+    top_quantile_turnover_mean: Optional[float] = None
+    columns_required: List[str] = Field(default_factory=list)
+    note: str = ""
+    meta: Dict[str, Any] = Field(default_factory=dict)
+    validated_at: Optional[str] = None
+
+
+class QuantFactorRegistryListResponse(BaseModel):
+    total: int
+    limit: int
+    offset: int
+    items: List[QuantFactorRegistryItem]
+
+
+class QuantFactorRegistrySummaryResponse(BaseModel):
+    db_path: str
+    total_factors: int
+    screening_eligible_count: int
+    profile_only_count: int
+    alpha158_policy: str
+    by_status: Dict[str, int]
+    by_source: List[Dict[str, Any]]
+
+
+class QuantDataManifestResponse(BaseModel):
+    db_path: str
+    tables: List[str]
+    datasets: List[Dict[str, Any]]
+
+
+class QuantMinuteBarItem(BaseModel):
+    timestamp: str
+    ticker: str
+    open: float
+    high: float
+    low: float
+    close: float
+    volume: float
+
+
+class QuantMinuteBarsResponse(BaseModel):
+    ticker: str
+    resample: str
+    count: int
+    bars: List[QuantMinuteBarItem]

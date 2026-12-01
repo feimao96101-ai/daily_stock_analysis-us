@@ -17,8 +17,14 @@ import pandas as pd
 from api.v1.schemas.quant import (
     QuantCrosscheckRequest,
     QuantCrosscheckResponse,
+    QuantDataManifestResponse,
+    QuantFactorRegistryItem,
+    QuantFactorRegistryListResponse,
+    QuantFactorRegistrySummaryResponse,
     QuantFactorValidationRequest,
     QuantFactorValidationResponse,
+    QuantMinuteBarItem,
+    QuantMinuteBarsResponse,
     QuantModelResponse,
     QuantPanelItem,
     QuantPanelResponse,
@@ -29,6 +35,8 @@ from api.v1.schemas.quant import (
     QuantValidationMethodologyResponse,
 )
 from src.quant.cross_check import run_crosscheck_verification
+from src.quant.minute_adapter import MinuteParquetAdapter
+from src.quant.quant_db import QuantDatabase
 from src.quant.validation import (
     VALIDATION_METHODOLOGY,
     build_alphalens_tearsheet,
@@ -279,3 +287,118 @@ def run_crosscheck(req: QuantCrosscheckRequest) -> QuantCrosscheckResponse:
             detail={"error": "invalid_crosscheck_input", "message": str(exc)},
         ) from exc
     return QuantCrosscheckResponse(crosscheck=cc, gate=gate)
+
+
+@router.get(
+    "/registry/summary",
+    response_model=QuantFactorRegistrySummaryResponse,
+    summary="因子注册表统计摘要（data/quant.db）",
+    description="返回 factor_registry 各家族因子总数、IC 验证通过/失败/缺列数量及 Alpha158 画像策略声明",
+)
+def get_factor_registry_summary() -> QuantFactorRegistrySummaryResponse:
+    db = QuantDatabase()
+    return QuantFactorRegistrySummaryResponse(**db.get_registry_summary())
+
+
+@router.get(
+    "/registry/factors",
+    response_model=QuantFactorRegistryListResponse,
+    summary="查询量化因子注册表",
+    description="支持按来源家族、角色（candidate_signal/profile_only）、IC 状态与选股资格筛选因子注册表",
+)
+def list_registered_factors(
+    source: Optional[str] = Query(None, description="来源，如 vibe_academic / vibe_alpha101 / vibe_fundamental / vibe_qlib158 / dsa_alpha158"),
+    family: Optional[str] = Query(None, description="家族，如 academic / alpha101 / fundamental / qlib158 / alpha158"),
+    role: Optional[str] = Query(None, description="角色：candidate_signal 或 profile_only"),
+    ic_status: Optional[str] = Query(None, description="IC 状态：passed / failed / missing_required_columns / error / unverified"),
+    screening_eligible: Optional[bool] = Query(None, description="是否允许进入选股（Alpha158 恒为 false）"),
+    search: Optional[str] = Query(None, description="关键字搜索 factor_id / name / note"),
+    limit: int = Query(100, ge=1, le=500),
+    offset: int = Query(0, ge=0),
+) -> QuantFactorRegistryListResponse:
+    db = QuantDatabase()
+    total, items = db.list_factors(
+        source=source,
+        family=family,
+        role=role,
+        ic_status=ic_status,
+        screening_eligible=screening_eligible,
+        search=search,
+        limit=limit,
+        offset=offset,
+    )
+    return QuantFactorRegistryListResponse(
+        total=total,
+        limit=limit,
+        offset=offset,
+        items=[QuantFactorRegistryItem(**it) for it in items],
+    )
+
+
+@router.get(
+    "/data/manifest",
+    response_model=QuantDataManifestResponse,
+    summary="量化数据集清单（data/quant.db）",
+    description="返回 data/quant.db 表清单及已登记的数据集元信息（日线、1 分钟 parquet、287 因子库等）",
+)
+def get_quant_data_manifest() -> QuantDataManifestResponse:
+    db = QuantDatabase()
+    return QuantDataManifestResponse(
+        db_path=str(db.db_path),
+        tables=db.list_tables(),
+        datasets=db.list_data_manifest(),
+    )
+
+
+@router.get(
+    "/data/minute/{ticker}",
+    response_model=QuantMinuteBarsResponse,
+    summary="读取美股 1 分钟 Parquet K 线（支持重采样）",
+    description="通过 MinuteParquetAdapter 按标的谓词下推读取美股 1 分钟 OHLCV 数据，自动去重并支持 1m/5m/15m/30m/60m/1D 重采样",
+)
+def get_minute_bars(
+    ticker: str,
+    start: Optional[str] = Query(None, description="起始时间 ISO 字符串（UTC），如 2026-03-02T14:30:00Z"),
+    end: Optional[str] = Query(None, description="结束时间 ISO 字符串（UTC）"),
+    resample: str = Query("5m", description="周期：1m / 5m / 15m / 30m / 60m / 1D"),
+    limit: int = Query(200, ge=1, le=2000, description="最多返回条数（取最近 N 条）"),
+) -> QuantMinuteBarsResponse:
+    adapter = MinuteParquetAdapter()
+    try:
+        df = adapter.load_bars(
+            ticker,
+            start=start,
+            end=end,
+            resample=resample,
+            deduplicate=True,
+            limit=limit,
+        )
+    except FileNotFoundError as exc:
+        raise HTTPException(
+            status_code=404,
+            detail={"error": "minute_parquet_not_found", "message": str(exc)},
+        ) from exc
+    except ValueError as exc:
+        raise HTTPException(
+            status_code=400,
+            detail={"error": "invalid_minute_query", "message": str(exc)},
+        ) from exc
+
+    bars = [
+        QuantMinuteBarItem(
+            timestamp=pd.Timestamp(r["timestamp"]).isoformat(),
+            ticker=str(r["ticker"]),
+            open=float(r["open"]),
+            high=float(r["high"]),
+            low=float(r["low"]),
+            close=float(r["close"]),
+            volume=float(r["volume"]),
+        )
+        for _, r in df.iterrows()
+    ]
+    return QuantMinuteBarsResponse(
+        ticker=ticker.strip().upper(),
+        resample=resample,
+        count=len(bars),
+        bars=bars,
+    )

@@ -9,12 +9,19 @@ from src.quant.cross_check import (
     run_nautilus_event_driven_verification,
     run_quantdinger_secondary_backtest,
 )
+from src.quant.factor_registry_pipeline import (
+    discover_vibe_trading_factors,
+    load_sp500_daily_panel,
+    run_full_factor_registration_and_ic,
+)
+from src.quant.minute_adapter import MinuteParquetAdapter
 from src.quant.pit import (
     MembershipInterval,
     PointInTimePanelLoader,
     PointInTimeUniverse,
     check_no_lookahead,
 )
+from src.quant.quant_db import DEFAULT_QUANT_DB_PATH, REQUIRED_TABLES, QuantDatabase
 from src.quant.validation import (
     VALIDATION_METHODOLOGY,
     block_bootstrap_ci,

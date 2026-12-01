@@ -9,7 +9,11 @@ from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
 from api.v1.endpoints import manual_trading
+from src import auth
+from src.services import totp_service
 from src.services import trade_approval_service as approval
+
+_TEST_TOTP_SECRET = "JBSWY3DPEHPK3PXP"
 
 
 class ApprovalGatedTradingTest(unittest.TestCase):
@@ -18,13 +22,26 @@ class ApprovalGatedTradingTest(unittest.TestCase):
     def setUp(self):
         self._tmp = tempfile.TemporaryDirectory()
         os.environ["TRADE_APPROVAL_DB_PATH"] = os.path.join(self._tmp.name, "approval_ledger.db")
+        self._prev_totp = os.environ.get("DSA_ALPACA_LIVE_TOTP_SECRET")
+        os.environ["DSA_ALPACA_LIVE_TOTP_SECRET"] = _TEST_TOTP_SECRET
+        self._auth_enabled_patch = patch.object(auth, "is_auth_enabled", return_value=True)
+        self._auth_verify_patch = patch.object(auth, "verify_session", return_value=True)
+        self._auth_enabled_patch.start()
+        self._auth_verify_patch.start()
         app = FastAPI()
         app.include_router(manual_trading.router)
         self.client = TestClient(app, base_url="http://localhost", client=("127.0.0.1", 1234))
+        self.client.cookies.set(auth.COOKIE_NAME, "test-authenticated-session")
         self.origin = {"Origin": "http://localhost"}
 
     def tearDown(self):
+        self._auth_enabled_patch.stop()
+        self._auth_verify_patch.stop()
         os.environ.pop("TRADE_APPROVAL_DB_PATH", None)
+        if self._prev_totp is None:
+            os.environ.pop("DSA_ALPACA_LIVE_TOTP_SECRET", None)
+        else:
+            os.environ["DSA_ALPACA_LIVE_TOTP_SECRET"] = self._prev_totp
         self._tmp.cleanup()
 
     def make_intent(self, mode: str = "paper", **overrides) -> dict:
@@ -43,6 +60,7 @@ class ApprovalGatedTradingTest(unittest.TestCase):
         }
         if mode == "live":
             echo["live_ack"] = "live"
+            echo["totp_code"] = totp_service.generate_totp(_TEST_TOTP_SECRET)
         echo.update(overrides)
         return self.client.post(f"/{mode}/intents/{intent['id']}/approve", json=echo, headers=self.origin)
 
@@ -97,7 +115,15 @@ class ApprovalGatedTradingTest(unittest.TestCase):
             })
 
     def test_market_order_goes_through_the_same_gate_without_a_limit_price(self):
-        for mode in ("paper", "live"):
+        # Live mode refuses market orders to protect against uncontrolled slippage.
+        live_refused = self.client.post(
+            "/live/intents",
+            json={"symbol": "AAPL", "side": "buy", "quantity": 2, "order_type": "market"},
+            headers=self.origin,
+        )
+        self.assertEqual(live_refused.status_code, 403)
+
+        for mode in ("paper",):
             intent = self.make_intent(mode, order_type="market", limit_price=None)
             self.assertEqual(intent["order_type"], "market")
             self.assertIsNone(intent["limit_price"])
@@ -307,6 +333,7 @@ class ApprovalGatedTradingTest(unittest.TestCase):
 
     def test_a_local_dev_server_origin_on_another_port_is_allowed(self):
         dev_server = TestClient(self.client.app, base_url="http://127.0.0.1:8000", client=("127.0.0.1", 4321))
+        dev_server.cookies.set(auth.COOKIE_NAME, "test-authenticated-session")
         with patch.object(manual_trading, "trading_request") as broker:
             response = dev_server.post(
                 "/paper/intents",
@@ -370,13 +397,26 @@ class BrokerOrderCancelReplaceTest(unittest.TestCase):
     def setUp(self):
         self._tmp = tempfile.TemporaryDirectory()
         os.environ["TRADE_APPROVAL_DB_PATH"] = os.path.join(self._tmp.name, "approval_ledger.db")
+        self._prev_totp = os.environ.get("DSA_ALPACA_LIVE_TOTP_SECRET")
+        os.environ["DSA_ALPACA_LIVE_TOTP_SECRET"] = _TEST_TOTP_SECRET
+        self._auth_enabled_patch = patch.object(auth, "is_auth_enabled", return_value=True)
+        self._auth_verify_patch = patch.object(auth, "verify_session", return_value=True)
+        self._auth_enabled_patch.start()
+        self._auth_verify_patch.start()
         app = FastAPI()
         app.include_router(manual_trading.router)
         self.client = TestClient(app, base_url="http://localhost", client=("127.0.0.1", 1234))
+        self.client.cookies.set(auth.COOKIE_NAME, "test-authenticated-session")
         self.origin = {"Origin": "http://localhost"}
 
     def tearDown(self):
+        self._auth_enabled_patch.stop()
+        self._auth_verify_patch.stop()
         os.environ.pop("TRADE_APPROVAL_DB_PATH", None)
+        if self._prev_totp is None:
+            os.environ.pop("DSA_ALPACA_LIVE_TOTP_SECRET", None)
+        else:
+            os.environ["DSA_ALPACA_LIVE_TOTP_SECRET"] = self._prev_totp
         self._tmp.cleanup()
 
     def order(self, **overrides):

@@ -6,6 +6,7 @@ created, retried or replayed without that token; there is no automatic path to
 the broker anywhere in this module.
 """
 
+import hashlib
 import logging
 import os
 import re
@@ -19,6 +20,8 @@ from fastapi import APIRouter, HTTPException, Query, Request
 from pydantic import BaseModel, ConfigDict, Field, SecretStr, ValidationError, model_validator
 from starlette.concurrency import run_in_threadpool
 
+from src import auth
+from src.services import totp_service
 from src.services import trade_approval_service as approval
 
 logger = logging.getLogger(__name__)
@@ -89,6 +92,7 @@ class ApprovalRequest(_OrderPriceRule):
     quantity: int = Field(strict=True, gt=0, le=9_007_199_254_740_991)
     acknowledgement: str = Field(min_length=1, max_length=200)
     live_ack: Optional[str] = Field(None, max_length=20)
+    totp_code: Optional[str] = Field(None, max_length=16)
 
 
 class CancelBrokerOrderRequest(BaseModel):
@@ -111,6 +115,7 @@ class ReplaceBrokerOrderRequest(BaseModel):
     new_limit_price: Decimal = Field(gt=0, max_digits=12, decimal_places=2)
     acknowledgement: str = Field(min_length=1, max_length=200)
     live_ack: Optional[str] = Field(None, max_length=20)
+    totp_code: Optional[str] = Field(None, max_length=16)
 
 
 class ApprovedOrderRequest(BaseModel):
@@ -148,22 +153,79 @@ def require_local_browser(request: Request) -> None:
         raise HTTPException(403, "Trading is available only in the local browser.")
 
 
+def require_trading_session(request: Request) -> str:
+    """Require both local-browser origin check AND an authenticated web session.
+
+    Fails closed (403) when admin auth is disabled, and 401 when the session
+    cookie is missing or invalid. Returns a stable hash binding the approval
+    token to the issuing session.
+    """
+    require_local_browser(request)
+    if not auth.is_auth_enabled():
+        raise HTTPException(
+            403,
+            "Trading write actions require web authentication (ADMIN_AUTH_ENABLED=true).",
+        )
+    cookie_value = request.cookies.get(auth.COOKIE_NAME)
+    if not cookie_value or not auth.verify_session(cookie_value):
+        raise HTTPException(401, "Login required for trading actions.")
+    return hashlib.sha256(cookie_value.encode("utf-8")).hexdigest()
+
+
 def credential_names(mode: TradingMode) -> tuple[str, str]:
     return f"DSA_ALPACA_{mode.upper()}_KEY_ID", f"DSA_ALPACA_{mode.upper()}_SECRET_KEY"
+
+
+def _live_env_fallback_allowed() -> bool:
+    return os.getenv("DSA_ALPACA_LIVE_ALLOW_ENV_FALLBACK", "").strip().lower() in ("true", "1", "yes")
+
+
+def _extract_isolated_live_pair() -> tuple[Optional[tuple[str, str]], Optional[str]]:
+    data, err = totp_service.load_isolated_live_file()
+    if err is not None:
+        return None, err
+    if not data:
+        return None, None
+    key = (data.get("DSA_ALPACA_LIVE_KEY_ID") or data.get("key_id") or "").strip()
+    secret = (data.get("DSA_ALPACA_LIVE_SECRET_KEY") or data.get("secret_key") or "").strip()
+    if not key or not secret:
+        return None, "Isolated live credentials file is missing key_id/secret_key."
+    return (key, secret), None
 
 
 def credential_source(mode: TradingMode) -> str | None:
     """Where the credentials currently used by this mode come from."""
     if mode in _session_credentials:
         return "session"
+    if mode == "live":
+        pair, err = _extract_isolated_live_pair()
+        if err is None and pair is not None:
+            return "isolated_file"
+        if _live_env_fallback_allowed() and all(os.getenv(name) for name in credential_names(mode)):
+            return "env"
+        return None
     if all(os.getenv(name) for name in credential_names(mode)):
         return "env"
     return None
 
 
 def trading_headers(mode: TradingMode) -> dict[str, str]:
+    if mode in _session_credentials:
+        key, secret = _session_credentials[mode]
+        return {"APCA-API-KEY-ID": key, "APCA-API-SECRET-KEY": secret}
+    if mode == "live":
+        pair, err = _extract_isolated_live_pair()
+        if err is not None:
+            raise HTTPException(503, err)
+        if pair is not None:
+            return {"APCA-API-KEY-ID": pair[0], "APCA-API-SECRET-KEY": pair[1]}
+        if not _live_env_fallback_allowed():
+            raise HTTPException(
+                503,
+                "Live Alpaca credentials must be loaded from a chmod-600 DSA_ALPACA_LIVE_CREDENTIALS_FILE.",
+            )
     key_name, secret_name = credential_names(mode)
-    key, secret = _session_credentials.get(mode, (os.getenv(key_name), os.getenv(secret_name)))
+    key, secret = os.getenv(key_name), os.getenv(secret_name)
     if not key or not secret:
         raise HTTPException(503, "Alpaca credentials for this environment are not configured.")
     return {"APCA-API-KEY-ID": key, "APCA-API-SECRET-KEY": secret}
@@ -225,7 +287,7 @@ def trading_status(mode: TradingMode, request: Request):
 
 @router.post("/{mode}/connect")
 async def connect_trading(mode: TradingMode, request: Request):
-    require_local_browser(request)
+    require_trading_session(request)
     try:
         body = ConnectRequest.model_validate(await request.json())
     except (ValueError, ValidationError):
@@ -254,7 +316,7 @@ def _connect_trading(mode: TradingMode, body: ConnectRequest):
 
 @router.delete("/{mode}/connect")
 def disconnect_trading(mode: TradingMode, request: Request):
-    require_local_browser(request)
+    require_trading_session(request)
     with _credential_lock:
         _session_credentials.pop(mode, None)
     source = credential_source(mode)
@@ -295,13 +357,20 @@ def approval_rules(mode: TradingMode, request: Request):
         "acknowledgement": approval.LIVE_ACKNOWLEDGEMENT if mode == "live" else approval.PAPER_ACKNOWLEDGEMENT,
         "live_extra_confirmation": mode == "live",
         "human_approval_required": True,
+        "auth_enabled": auth.is_auth_enabled(),
+        "live_totp_required": mode == "live",
+        "live_totp_configured": totp_service.resolve_live_totp_secret() is not None,
+        "live_market_orders_allowed": False,
+        "live_max_order_notional": str(approval.live_max_order_notional()),
+        "live_max_daily_notional": str(approval.live_max_daily_notional()),
+        "live_isolated_credentials_required": not _live_env_fallback_allowed(),
     }
 
 
 @router.post("/{mode}/intents")
 def create_intent(mode: TradingMode, intent: IntentRequest, request: Request):
     """Record an order proposal. No broker request is made here."""
-    require_local_browser(request)
+    require_trading_session(request)
     try:
         stored = approval.create_intent(
             mode=mode,
@@ -338,7 +407,7 @@ def get_intent(mode: TradingMode, intent_id: str, request: Request):
 @router.post("/{mode}/intents/{intent_id}/approve")
 def approve_intent(mode: TradingMode, intent_id: str, body: ApprovalRequest, request: Request):
     """The human approval step: issues a single-use token, contacts no broker."""
-    require_local_browser(request)
+    session_id = require_trading_session(request)
     try:
         return approval.approve_intent(
             intent_id=intent_id,
@@ -350,6 +419,8 @@ def approve_intent(mode: TradingMode, intent_id: str, body: ApprovalRequest, req
             limit_price=body.limit_price,
             acknowledgement=body.acknowledgement,
             live_ack=body.live_ack,
+            totp_code=body.totp_code,
+            session_id=session_id,
         )
     except approval.ApprovalError as exc:
         raise approval_http_error(exc) from None
@@ -357,7 +428,7 @@ def approve_intent(mode: TradingMode, intent_id: str, body: ApprovalRequest, req
 
 @router.post("/{mode}/intents/{intent_id}/cancel")
 def cancel_intent(mode: TradingMode, intent_id: str, request: Request):
-    require_local_browser(request)
+    require_trading_session(request)
     try:
         return {"intent": approval.cancel_intent(intent_id)}
     except approval.ApprovalError as exc:
@@ -373,9 +444,14 @@ def audit_trail(mode: TradingMode, request: Request, intent_id: Optional[str] = 
 @router.post("/{mode}/orders")
 def submit_approved_order(mode: TradingMode, payload: ApprovedOrderRequest, request: Request):
     """The only path to the broker, and it requires a fresh human approval token."""
-    require_local_browser(request)
+    session_id = require_trading_session(request)
     try:
-        intent = approval.redeem_approval(payload.intent_id, mode, payload.approval_token)
+        intent = approval.redeem_approval(
+            payload.intent_id,
+            mode,
+            payload.approval_token,
+            session_id=session_id,
+        )
     except approval.ApprovalError as exc:
         raise approval_http_error(exc) from None
 
@@ -459,7 +535,7 @@ def _open_order(mode: TradingMode, order_id: str, symbol: str) -> dict:
 @router.post("/{mode}/orders/{order_id}/cancel")
 def cancel_broker_order(mode: TradingMode, order_id: str, body: CancelBrokerOrderRequest, request: Request):
     """Human-initiated cancellation of an open order. Never places or enlarges an order."""
-    require_local_browser(request)
+    require_trading_session(request)
     order = _open_order(mode, order_id, body.symbol)
     trading_request(mode, "DELETE", f"/v2/orders/{order_id}")
     approval.record_broker_action(
@@ -474,11 +550,14 @@ def cancel_broker_order(mode: TradingMode, order_id: str, body: CancelBrokerOrde
 @router.post("/{mode}/orders/{order_id}/replace")
 def replace_broker_order(mode: TradingMode, order_id: str, body: ReplaceBrokerOrderRequest, request: Request):
     """Change only the limit price of an open order, after the same human confirmation as an approval."""
-    require_local_browser(request)
+    require_trading_session(request)
     try:
         approval.check_acknowledgement(mode, body.acknowledgement, body.live_ack)
+        approval.check_live_totp(mode, body.totp_code)
         current_price = approval.normalize_price(body.current_limit_price)
         new_price = approval.normalize_price(body.new_limit_price)
+        if mode == "live":
+            approval.enforce_live_order_guards(mode, "limit", int(body.quantity), new_price)
     except approval.ApprovalError as exc:
         raise approval_http_error(exc) from None
     order = _open_order(mode, order_id, body.symbol)

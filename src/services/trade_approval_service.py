@@ -27,6 +27,8 @@ from decimal import Decimal, InvalidOperation
 from pathlib import Path
 from typing import Any, Optional
 
+from src.services import totp_service
+
 logger = logging.getLogger(__name__)
 
 MODES = ("paper", "live")
@@ -38,6 +40,10 @@ STATUSES = ("draft", "approved", "submitted", "cancelled")
 PAPER_ACKNOWLEDGEMENT = "I personally approve this order"
 LIVE_ACKNOWLEDGEMENT = "I personally approve this live order and accept real-money risk"
 DEFAULT_APPROVAL_TTL_SECONDS = 120
+
+# Live-trading hard caps (env vars may only tighten, never loosen)
+LIVE_HARD_MAX_ORDER_NOTIONAL = Decimal("5000.00")
+LIVE_HARD_MAX_DAILY_NOTIONAL = Decimal("15000.00")
 
 _db_lock = threading.RLock()
 _schema_ready: set[str] = set()
@@ -59,6 +65,107 @@ def _utc_now() -> datetime:
 
 def _iso(value: datetime) -> str:
     return value.isoformat()
+
+
+def _clamped_live_cap(env_name: str, hard_cap: Decimal) -> Decimal:
+    raw = os.getenv(env_name, "").strip()
+    if not raw:
+        return hard_cap
+    try:
+        val = Decimal(raw)
+    except (InvalidOperation, ValueError):
+        return hard_cap
+    if not val.is_finite() or val <= 0:
+        return hard_cap
+    return min(val, hard_cap).quantize(Decimal("0.01"))
+
+
+def live_max_order_notional() -> Decimal:
+    """Per-order notional cap for live trading (env may only tighten)."""
+    return _clamped_live_cap("DSA_ALPACA_LIVE_MAX_ORDER_NOTIONAL", LIVE_HARD_MAX_ORDER_NOTIONAL)
+
+
+def live_max_daily_notional() -> Decimal:
+    """UTC daily cumulative notional cap for live trading (env may only tighten)."""
+    return _clamped_live_cap("DSA_ALPACA_LIVE_MAX_DAILY_NOTIONAL", LIVE_HARD_MAX_DAILY_NOTIONAL)
+
+
+def check_live_totp(mode: str, totp_code: Any = None) -> None:
+    """Require valid out-of-band 6-digit TOTP confirmation for live mode."""
+    if mode != "live":
+        return
+    secret = totp_service.resolve_live_totp_secret()
+    if not secret:
+        raise ApprovalError(
+            "live_totp_not_configured",
+            "Live trading requires out-of-band TOTP (DSA_ALPACA_LIVE_TOTP_SECRET or isolated live file).",
+            status=403,
+        )
+    if not totp_service.verify_totp(secret, str(totp_code or "")):
+        raise ApprovalError(
+            "live_totp_invalid",
+            "Invalid or missing 6-digit TOTP code for live trading.",
+            status=403,
+        )
+
+
+def _live_daily_submitted_notional(connection: sqlite3.Connection, utc_day_prefix: str) -> Decimal:
+    rows = connection.execute(
+        "SELECT quantity, limit_price FROM trade_intents "
+        "WHERE mode = 'live' AND status = 'submitted' AND updated_at LIKE ?",
+        (f"{utc_day_prefix}%",),
+    ).fetchall()
+    total = Decimal("0.00")
+    for r in rows:
+        try:
+            price = Decimal(str(r["limit_price"] or "0"))
+            qty = Decimal(int(r["quantity"]))
+            if price > 0 and qty > 0:
+                total += qty * price
+        except (InvalidOperation, TypeError, ValueError):
+            continue
+    return total
+
+
+def enforce_live_order_guards(
+    mode: str,
+    order_type: str,
+    quantity: int,
+    limit_price: Optional[str],
+    connection: Optional[sqlite3.Connection] = None,
+) -> None:
+    """Enforce live-only safety caps: limit-only + per-order & daily notional caps."""
+    if mode != "live":
+        return
+    if order_type != "limit":
+        raise ApprovalError(
+            "live_market_order_disabled",
+            "Live mode only allows limit orders to protect against uncontrolled slippage.",
+            status=403,
+        )
+    if not limit_price:
+        raise ApprovalError("invalid_price", "Live limit orders require a valid limit price.", status=400)
+    notional = (Decimal(int(quantity)) * Decimal(limit_price)).quantize(Decimal("0.01"))
+    order_cap = live_max_order_notional()
+    if notional > order_cap:
+        raise ApprovalError(
+            "live_order_notional_exceeded",
+            f"Live order notional ${notional} exceeds the hard per-order cap of ${order_cap}.",
+            status=403,
+        )
+    daily_cap = live_max_daily_notional()
+    utc_day = _utc_now().strftime("%Y-%m-%d")
+    if connection is not None:
+        used = _live_daily_submitted_notional(connection, utc_day)
+    else:
+        with _db_lock, closing(_prepared_connection()) as conn:
+            used = _live_daily_submitted_notional(conn, utc_day)
+    if used + notional > daily_cap:
+        raise ApprovalError(
+            "live_daily_notional_exceeded",
+            f"Live order notional ${notional} plus today's submitted ${used} exceeds the daily cap of ${daily_cap}.",
+            status=403,
+        )
 
 
 def approval_ttl_seconds() -> int:
@@ -158,6 +265,7 @@ def _ensure_schema(connection: sqlite3.Connection, path: str) -> None:
         )
         _add_column_if_missing(connection, "trade_intents", "order_type", "TEXT NOT NULL DEFAULT 'limit'")
         _add_column_if_missing(connection, "trade_approvals", "echo_order_type", "TEXT NOT NULL DEFAULT 'limit'")
+        _add_column_if_missing(connection, "trade_approvals", "session_id", "TEXT NOT NULL DEFAULT ''")
         connection.commit()
     _schema_ready.add(path)
 
@@ -284,6 +392,7 @@ def create_intent(
 
     normalized_symbol = _normalize_symbol(symbol)
     normalized_type, normalized_price = _normalize_order(order_type, limit_price)
+    enforce_live_order_guards(mode, normalized_type, shares, normalized_price)
     intent_id = secrets.token_hex(16)
     client_order_id = secrets.token_urlsafe(32)
     now = _utc_now()
@@ -347,6 +456,8 @@ def approve_intent(
     acknowledgement: str = "",
     order_type: str = "limit",
     live_ack: Optional[str] = None,
+    totp_code: Optional[str] = None,
+    session_id: Optional[str] = None,
     actor: str = "local_user",
 ) -> dict[str, Any]:
     """Issue a single-use approval token. The broker is not contacted here."""
@@ -378,19 +489,22 @@ def approve_intent(
         )
 
     expected_ack = check_acknowledgement(mode, acknowledgement, live_ack)
+    check_live_totp(mode, totp_code)
 
     token = secrets.token_urlsafe(32)
     ttl = approval_ttl_seconds()
     now = _utc_now()
     approval_id = secrets.token_hex(12)
+    bound_session = str(session_id or "").strip()
 
     with _db_lock, closing(_prepared_connection()) as connection:
+        enforce_live_order_guards(mode, echo_type, echo_quantity, echo_price, connection=connection)
         connection.execute(
             "INSERT INTO trade_approvals (id, intent_id, token_hash, issued_at, expires_at, echo_symbol, echo_side, "
-            "echo_quantity, echo_limit_price, echo_order_type, acknowledgement, actor) "
-            "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+            "echo_quantity, echo_limit_price, echo_order_type, acknowledgement, actor, session_id) "
+            "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
             (approval_id, intent_id, _token_hash(token), _iso(now), _iso(now + timedelta(seconds=ttl)),
-             echo_symbol, side, echo_quantity, echo_price or "", echo_type, expected_ack, actor),
+             echo_symbol, side, echo_quantity, echo_price or "", echo_type, expected_ack, actor, bound_session),
         )
         connection.execute("UPDATE trade_intents SET status = 'approved', updated_at = ? WHERE id = ?", (_iso(now), intent_id))
         _record_audit(
@@ -465,7 +579,13 @@ def cancel_intent(intent_id: str, reason: Optional[str] = None) -> dict[str, Any
     return get_intent(intent_id)
 
 
-def redeem_approval(intent_id: str, mode: str, token: str) -> dict[str, Any]:
+def redeem_approval(
+    intent_id: str,
+    mode: str,
+    token: str,
+    *,
+    session_id: Optional[str] = None,
+) -> dict[str, Any]:
     """Validate and consume the approval token. Single use, time limited."""
     intent = get_intent(intent_id)
     if intent["mode"] != mode:
@@ -493,6 +613,20 @@ def redeem_approval(intent_id: str, mode: str, token: str) -> dict[str, Any]:
             raise ApprovalError("approval_required", "This order has no valid human approval.", status=403)
         if row["redeemed_at"]:
             raise ApprovalError("approval_reused", "This approval token was already used.", status=409)
+        stored_session = str(row["session_id"] or "").strip()
+        caller_session = str(session_id or "").strip()
+        if stored_session and not hmac.compare_digest(stored_session, caller_session):
+            _record_audit(
+                connection, intent_id=intent_id, action="approval_rejected", mode=mode,
+                symbol=intent["symbol"], side=intent["side"], quantity=intent["quantity"],
+                limit_price=intent["limit_price"], detail={"reason": "session_mismatch"},
+            )
+            connection.commit()
+            raise ApprovalError(
+                "session_mismatch",
+                "This approval token was issued to a different authenticated session.",
+                status=403,
+            )
         if now > datetime.fromisoformat(row["expires_at"]):
             _record_audit(
                 connection, intent_id=intent_id, action="approval_expired", mode=mode,
@@ -501,6 +635,13 @@ def redeem_approval(intent_id: str, mode: str, token: str) -> dict[str, Any]:
             )
             connection.commit()
             raise ApprovalError("approval_expired", "The approval expired. Approve the order again.", status=410)
+        enforce_live_order_guards(
+            mode,
+            intent["order_type"],
+            intent["quantity"],
+            intent["limit_price"],
+            connection=connection,
+        )
         connection.execute(
             "UPDATE trade_approvals SET redeemed_at = ? WHERE id = ?", (_iso(now), row["id"])
         )

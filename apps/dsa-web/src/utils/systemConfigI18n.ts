@@ -282,7 +282,7 @@ const fieldDescriptionMap: Record<string, string> = {
   ANSPIRE_LLM_ENABLED: '开启后，未配置更高优先级 LLM 渠道或 OpenAI 兼容密钥时，ANSPIRE_API_KEYS 会自动作为 Anspire 大模型密钥使用。',
   ANSPIRE_LLM_BASE_URL: 'Anspire OpenAI 兼容网关地址，默认 https://open-gateway.anspire.cn/v6，海外可用 https://open-gateway.anspire.ai/v6。',
   ANSPIRE_LLM_MODEL: '仅填写 ANSPIRE_API_KEYS 时自动使用的模型，默认 Doubao-Seed-2.0-lite。',
-  DEEPSEEK_API_KEY: 'DeepSeek 官方 API 密钥。填写后自动使用 deepseek-flash 模型（旧别名 deepseek-v4-flash 仅临时兼容）。',
+  DEEPSEEK_API_KEY: 'DeepSeek 官方 API 密钥。单独填写时使用 deepseek-flash 模型；与 Gemini 等其他 Key 同时填写且未设置备用模型列表时，deepseek-flash 自动作为主模型被限流或失败时的备用。',
   GEMINI_API_KEY: '用于 Gemini 服务调用的密钥。',
   GEMINI_MODEL: '设置 Gemini 分析模型名称。',
   GEMINI_TEMPERATURE: '控制模型输出随机性，范围通常为 0.0 到 2.0。',

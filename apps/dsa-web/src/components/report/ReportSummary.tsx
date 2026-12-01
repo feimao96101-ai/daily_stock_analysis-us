@@ -7,6 +7,7 @@ import { ReportDetails } from './ReportDetails';
 import { ReportDiagnostics } from './ReportDiagnostics';
 import { AnalysisContextSummary } from './AnalysisContextSummary';
 import { QuantFactorPanel } from './QuantFactorPanel';
+import { ReportDebatePanel } from './ReportDebatePanel';
 import { MarketReviewReportView } from './MarketReviewReportView';
 import { getReportText, normalizeReportLanguage } from '../../utils/reportLanguage';
 
@@ -86,6 +87,13 @@ export const ReportSummary: React.FC<ReportSummaryProps> = ({
         currentPrice={meta.currentPrice}
         historical={isHistory}
         reportDate={meta.createdAt}
+      />
+
+      {/* 多智能体深度辩论（TradingAgents 结构，无人物包装） */}
+      <ReportDebatePanel
+        stockCode={meta.stockCode}
+        sentimentScore={summary.sentimentScore}
+        actionLabel={summary.actionLabel || summary.operationAdvice}
       />
 
       {/* 资讯区 */}

@@ -25,6 +25,7 @@ import numpy as np
 import pandas as pd
 
 from src.quant.factor_registry_pipeline import DEFAULT_SP500_PARQUET, load_sp500_daily_panel
+from src.quant.governance import DEFAULT_KILL_SWITCH_PATH, QuantKillSwitch
 from src.quant.quant_db import DEFAULT_QUANT_DB_PATH, QuantDatabase
 from src.quant.validation import psr
 
@@ -228,6 +229,7 @@ def run_alpaca_paper_dry_run(
     cash_available: Optional[float] = None,
     risk_config: Optional[PreTradeRiskConfig] = None,
     dry_run: bool = True,
+    kill_switch_path: Optional[Path | str] = None,
 ) -> Dict[str, Any]:
     """FinRL-X 盘前风控 + Alpaca Paper Dry-Run 推演（绝不发送真实/模拟下单请求）。
 
@@ -245,8 +247,20 @@ def run_alpaca_paper_dry_run(
     prices = {k.strip().upper(): float(v) for k, v in latest_prices.items()}
     weights = {k.strip().upper(): float(v) for k, v in target_weights.items()}
 
-    # 盘前组合级风控检查
+    # 盘前组合级风控检查（含全局 Kill Switch 总开关联动）
     portfolio_checks: List[Dict[str, Any]] = []
+    ks_status = QuantKillSwitch(state_path=kill_switch_path or DEFAULT_KILL_SWITCH_PATH).get_status()
+    portfolio_checks.append(
+        {
+            "check": "global_kill_switch",
+            "passed": not ks_status["engaged"],
+            "detail": (
+                "全局 Kill Switch 未开启"
+                if not ks_status["engaged"]
+                else f"全局 Kill Switch 已熔断：{ks_status['reason']}"
+            ),
+        }
+    )
     negative_weights = {k: v for k, v in weights.items() if v < 0.0}
     portfolio_checks.append(
         {

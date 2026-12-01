@@ -18,11 +18,17 @@ from api.v1.schemas.quant import (
     QuantCrosscheckRequest,
     QuantCrosscheckResponse,
     QuantDataManifestResponse,
+    QuantDebateRequest,
+    QuantDebateResponse,
     QuantFactorRegistryItem,
     QuantFactorRegistryListResponse,
     QuantFactorRegistrySummaryResponse,
     QuantFactorValidationRequest,
     QuantFactorValidationResponse,
+    QuantKillSwitchStatusResponse,
+    QuantKillSwitchUpdateRequest,
+    QuantLedgerListResponse,
+    QuantLedgerVerifyResponse,
     QuantMinuteBarItem,
     QuantMinuteBarsResponse,
     QuantModelResponse,
@@ -39,7 +45,9 @@ from api.v1.schemas.quant import (
     QuantValidationMethodologyResponse,
 )
 from src.quant.cross_check import run_crosscheck_verification
+from src.quant.governance import HashChainLedger, QuantKillSwitch
 from src.quant.minute_adapter import MinuteParquetAdapter
+from src.quant.multi_agent_debate import run_multi_agent_debate
 from src.quant.quant_db import QuantDatabase
 from src.quant.rl_engine import (
     PreTradeRiskConfig,
@@ -473,3 +481,80 @@ def run_rl_paper_dry_run(req: QuantRLDryRunRequest) -> QuantRLDryRunResponse:
             detail={"error": "invalid_rl_dry_run_input", "message": str(exc)},
         ) from exc
     return QuantRLDryRunResponse(**report)
+
+
+@router.post(
+    "/debate/run",
+    response_model=QuantDebateResponse,
+    summary="运行 TradingAgents 多智能体深度辩论（无人物包装）",
+    description="4 位客观职能型分析师 + 多空研究员辩论 + 风控官（联动 Kill Switch）+ 组合经理；自动写入 SHA-256 哈希链决策账本，严禁自动下单",
+)
+def run_debate(req: QuantDebateRequest) -> QuantDebateResponse:
+    try:
+        res = run_multi_agent_debate(
+            req.ticker,
+            quick_report_context={
+                "sentiment_score": req.sentiment_score,
+                "action_label": req.action_label,
+                "news_summary": req.news_summary,
+            },
+            fundamental_context=req.fundamental_context,
+        )
+    except ValueError as exc:
+        raise HTTPException(
+            status_code=400,
+            detail={"error": "invalid_debate_input", "message": str(exc)},
+        ) from exc
+    return QuantDebateResponse(**res)
+
+
+@router.get(
+    "/ledger",
+    response_model=QuantLedgerListResponse,
+    summary="查询 SHA-256 哈希链决策账本",
+    description="分页返回 data/quant.db 中 decision_ledger 记录，并附带全链完整性校验结果",
+)
+def get_decision_ledger(
+    ticker: Optional[str] = Query(None, description="按股票代码过滤"),
+    event_type: Optional[str] = Query(None, description="按事件类型过滤，如 debate / kill_switch"),
+    limit: int = Query(50, ge=1, le=200),
+    offset: int = Query(0, ge=0),
+) -> QuantLedgerListResponse:
+    ledger = HashChainLedger()
+    data = ledger.list_entries(ticker=ticker, event_type=event_type, limit=limit, offset=offset)
+    verify = ledger.verify_chain()
+    return QuantLedgerListResponse(**data, chain_verification=verify)
+
+
+@router.get(
+    "/ledger/verify",
+    response_model=QuantLedgerVerifyResponse,
+    summary="校验决策账本 SHA-256 哈希链完整性",
+    description="从 GENESIS 起逐条重算哈希，检测任何篡改或断链",
+)
+def verify_decision_ledger() -> QuantLedgerVerifyResponse:
+    return QuantLedgerVerifyResponse(**HashChainLedger().verify_chain())
+
+
+@router.get(
+    "/governance/kill-switch",
+    response_model=QuantKillSwitchStatusResponse,
+    summary="查询量化全局总开关（Kill Switch）状态",
+)
+def get_kill_switch_status() -> QuantKillSwitchStatusResponse:
+    return QuantKillSwitchStatusResponse(**QuantKillSwitch().get_status())
+
+
+@router.post(
+    "/governance/kill-switch",
+    response_model=QuantKillSwitchStatusResponse,
+    summary="开启或解除量化全局总开关（Kill Switch）",
+    description="切换全局熔断开关，并强制写入一条 SHA-256 哈希链审计记录",
+)
+def update_kill_switch_status(req: QuantKillSwitchUpdateRequest) -> QuantKillSwitchStatusResponse:
+    res = QuantKillSwitch().set_state(
+        engaged=req.engaged,
+        reason=req.reason,
+        actor=req.actor,
+    )
+    return QuantKillSwitchStatusResponse(**res)

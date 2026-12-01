@@ -289,3 +289,56 @@ class QuantRLDryRunResponse(BaseModel):
     portfolio_checks: List[Dict[str, Any]]
     orders: List[Dict[str, Any]]
     risk_config: Dict[str, Any]
+
+
+class QuantDebateRequest(BaseModel):
+    ticker: str = Field(..., min_length=1, description="股票代码，如 AAPL")
+    sentiment_score: Optional[float] = Field(None, description="快速版 AI 报告情绪分（0-100）")
+    action_label: Optional[str] = Field(None, description="快速版 AI 报告建议标签")
+    news_summary: Optional[str] = Field(None, description="资讯摘要上下文")
+    fundamental_context: Optional[Dict[str, Any]] = Field(None, description="可选基本面字段（pe_ratio/roe/revenue_growth_yoy）")
+
+
+class QuantDebateResponse(BaseModel):
+    ticker: str
+    framework: str
+    persona_packaging_used: bool
+    generated_at: str
+    market_snapshot: Dict[str, Any]
+    analysts: List[Dict[str, Any]]
+    debate: Dict[str, Any]
+    risk_manager: Dict[str, Any]
+    portfolio_manager: Dict[str, Any]
+    ledger: Dict[str, Any]
+
+
+class QuantLedgerListResponse(BaseModel):
+    total: int
+    limit: int
+    offset: int
+    chain_verification: Dict[str, Any]
+    items: List[Dict[str, Any]]
+
+
+class QuantLedgerVerifyResponse(BaseModel):
+    valid: bool
+    checked_count: int
+    broken_seq_id: Optional[int] = None
+    reason: str
+    head_hash: str
+
+
+class QuantKillSwitchStatusResponse(BaseModel):
+    engaged: bool
+    reason: str
+    actor: str
+    updated_at: Optional[str] = None
+    state_path: str
+    ledger_seq_id: Optional[int] = None
+    ledger_entry_hash: Optional[str] = None
+
+
+class QuantKillSwitchUpdateRequest(BaseModel):
+    engaged: bool = Field(..., description="true=开启全局熔断，false=解除熔断")
+    reason: str = Field("", description="操作原因")
+    actor: str = Field("user", description="操作人")

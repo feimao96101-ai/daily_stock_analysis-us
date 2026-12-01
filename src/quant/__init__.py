@@ -14,7 +14,15 @@ from src.quant.factor_registry_pipeline import (
     load_sp500_daily_panel,
     run_full_factor_registration_and_ic,
 )
+from src.quant.governance import (
+    DEFAULT_KILL_SWITCH_PATH,
+    GENESIS_HASH,
+    HashChainLedger,
+    QuantKillSwitch,
+    compute_entry_hash,
+)
 from src.quant.minute_adapter import MinuteParquetAdapter
+from src.quant.multi_agent_debate import run_multi_agent_debate
 from src.quant.pit import (
     MembershipInterval,
     PointInTimePanelLoader,

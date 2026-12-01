@@ -3,6 +3,7 @@
 
 from src.quant.cross_check import (
     EventFill,
+    get_nautilus_trader_version,
     is_nautilus_trader_installed,
     run_crosscheck_verification,
     run_nautilus_event_driven_verification,
@@ -46,6 +47,7 @@ __all__ = [
     "evaluate_factor_alphalens",
     "evaluate_validation_gate",
     "expected_max_sharpe",
+    "get_nautilus_trader_version",
     "is_nautilus_trader_installed",
     "min_track_record_length",
     "monte_carlo_test",

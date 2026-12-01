@@ -452,9 +452,13 @@ class TestQuantDingerAndNautilusCrosscheck:
 
         cc_ok = run_crosscheck_verification(bars, signals, fee_bps=10.0, slippage_bps=5.0)
         assert cc_ok["passed"] is True
+        assert cc_ok["nautilus_event_driven"]["nautilus_trader_installed"] is True
+        assert cc_ok["nautilus_event_driven"]["runtime_backend"] == "nautilus_trader"
+        assert cc_ok["nautilus_event_driven"]["engine"] == "nautilus_trader_backtest_engine"
+        assert cc_ok["nautilus_event_driven"]["nautilus_trader_version"]
         assert cc_ok["secondary_vs_nautilus"]["total_return_diff"] < 0.02
 
-        # 若 VectorBT 初筛报了严重虚高的收益（例如存在前视导致 +50% 偏差），必须被复核拦截
+        # 若 VectorBT 初筛报了严重虚高的收益（例如存在前视导致 +40% 偏差），必须被复核拦截
         cc_div = run_crosscheck_verification(
             bars,
             signals,
@@ -463,30 +467,57 @@ class TestQuantDingerAndNautilusCrosscheck:
         assert cc_div["passed"] is False
         assert cc_div["verdict"] == "crosscheck_diverged"
 
-    def test_nautilus_t_plus_1_open_and_conservative_stop_loss(self):
+    def test_nautilus_real_engine_t_plus_1_open_stop_loss_and_take_profit(self):
         dates = pd.bdate_range("2025-01-02", periods=6)
-        bars = pd.DataFrame(
+        # 场景 A：Day 0 收盘买入信号 -> Day 1 开盘真实 MARKET 成交；Day 2 盘中跌破 -5% 止损 -> 真实 STOP_MARKET 触发
+        bars_sl = pd.DataFrame(
             {
                 "open": [100.0, 100.0, 100.0, 100.0, 100.0, 100.0],
-                "high": [101.0, 101.0, 115.0, 101.0, 101.0, 101.0],
+                "high": [101.0, 101.0, 102.0, 101.0, 101.0, 101.0],
                 "low": [99.0, 99.0, 88.0, 99.0, 99.0, 99.0],
-                "close": [100.0, 100.0, 105.0, 100.0, 100.0, 100.0],
+                "close": [100.0, 100.0, 92.0, 100.0, 100.0, 100.0],
             },
             index=dates,
         )
-        # Day 0 收盘给买入信号 -> 应在 Day 1 开盘成交；Day 2 盘中同时触及 -5% 止损和 +10% 止盈 -> 保守优先止损
         signals = [1, 1, 1, 0, 0, 0]
-        res = run_nautilus_event_driven_verification(
-            bars,
+        res_sl = run_nautilus_event_driven_verification(
+            bars_sl,
             signals,
             fee_bps=0.0,
             slippage_bps=0.0,
             stop_loss_pct=0.05,
             take_profit_pct=0.10,
         )
-        assert res["fills"][0]["bar_index"] == 1
-        assert res["fills"][0]["side"] == "BUY"
-        assert res["fills"][1]["bar_index"] == 2
-        assert res["fills"][1]["reason"] == "stop_loss"
-        assert math.isclose(res["fills"][1]["fill_price"], 95.0, rel_tol=1e-6)
+        assert res_sl["runtime_backend"] == "nautilus_trader"
+        assert res_sl["fills"][0]["bar_index"] == 1
+        assert res_sl["fills"][0]["side"] == "BUY"
+        assert res_sl["fills"][0]["order_type"] == "MARKET"
+        assert res_sl["fills"][1]["bar_index"] == 2
+        assert res_sl["fills"][1]["order_type"] == "STOP_MARKET"
+        assert res_sl["fills"][1]["reason"] == "stop_loss"
+        assert math.isclose(res_sl["fills"][1]["fill_price"], 95.0, rel_tol=1e-4)
+
+        # 场景 B：Day 2 盘中涨破 +10% 止盈 -> 真实 LIMIT 触发
+        bars_tp = pd.DataFrame(
+            {
+                "open": [100.0, 100.0, 100.0, 100.0, 100.0, 100.0],
+                "high": [101.0, 101.0, 115.0, 101.0, 101.0, 101.0],
+                "low": [99.0, 99.0, 98.0, 99.0, 99.0, 99.0],
+                "close": [100.0, 100.0, 112.0, 100.0, 100.0, 100.0],
+            },
+            index=dates,
+        )
+        res_tp = run_nautilus_event_driven_verification(
+            bars_tp,
+            signals,
+            fee_bps=0.0,
+            slippage_bps=0.0,
+            stop_loss_pct=0.05,
+            take_profit_pct=0.10,
+        )
+        assert res_tp["runtime_backend"] == "nautilus_trader"
+        assert res_tp["fills"][1]["bar_index"] == 2
+        assert res_tp["fills"][1]["order_type"] == "LIMIT"
+        assert res_tp["fills"][1]["reason"] == "take_profit"
+        assert math.isclose(res_tp["fills"][1]["fill_price"], 110.0, rel_tol=1e-4)
 

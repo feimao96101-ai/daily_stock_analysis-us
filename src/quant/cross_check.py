@@ -1,17 +1,21 @@
 # -*- coding: utf-8 -*-
-"""第 1 期双引擎独立复核模块：QuantDinger 风格二道关 + Nautilus 风格事件驱动复核。
+"""第 1 期双引擎独立复核模块：QuantDinger 风格二道关 + 真实 NautilusTrader 事件驱动复核。
 
 定位（严格对齐《26 项借鉴 vs 我们现有》）：
 - VectorBT 保留为快速初筛（screening_only），不得单独放行。
-- 二道关（QuantDingerSecondaryBacktester）：独立于 VectorBT 的逐日资金池回测台，
+- 二道关（run_quantdinger_secondary_backtest）：独立于 VectorBT 的逐日资金池回测台，
   验证资金约束、交易成本、换手与回撤。
-- 事件驱动复核（NautilusEventDrivenVerifier）：严格按 Bar 事件流逐日撮合：
-  t 日收盘生成信号 -> t+1 日开盘成交（叠加滑点与佣金）-> 盘中按 High/Low 检查止损/止盈
-  （同日触及止损与止盈时保守优先止损），杜绝未来函数。
+- 事件驱动复核（run_nautilus_event_driven_verification）：强制调用真实安装的
+  `nautilus_trader.backtest.engine.BacktestEngine`（Strategy + Venue + Equity +
+  MakerTakerFeeModel + OrderFactory），禁止自研循环替代。
+  每日拆分为开盘事件 Bar（14:30 UTC）与盘中/收盘事件 Bar（21:00 UTC），确保
+  t 日收盘信号严格在 t+1 日开盘以真实 MARKET 单撮合，并在持仓建立后挂出真实
+  STOP_MARKET 止损单 / LIMIT 止盈单。
 """
 
 from __future__ import annotations
 
+from decimal import Decimal
 import importlib.util
 import math
 from dataclasses import asdict, dataclass
@@ -22,8 +26,17 @@ import pandas as pd
 
 
 def is_nautilus_trader_installed() -> bool:
-    """如实检测当前 Python 环境是否安装了 nautilus_trader 包。"""
+    """如实检测当前 Python 环境是否安装了真实 nautilus_trader 包。"""
     return importlib.util.find_spec("nautilus_trader") is not None
+
+
+def get_nautilus_trader_version() -> Optional[str]:
+    """返回已安装的真实 nautilus_trader 版本号；未安装返回 None。"""
+    if not is_nautilus_trader_installed():
+        return None
+    import nautilus_trader
+
+    return str(getattr(nautilus_trader, "__version__", "unknown"))
 
 
 def _compute_equity_metrics(
@@ -59,6 +72,9 @@ def _compute_equity_metrics(
     }
 
 
+Tuple_BarArrays = tuple[np.ndarray, np.ndarray, np.ndarray, np.ndarray, np.ndarray]
+
+
 def _validate_ohlc_and_signals(
     bars_df: pd.DataFrame,
     signals: Sequence[int],
@@ -88,9 +104,6 @@ def _validate_ohlc_and_signals(
     if np.any(opens <= 0) or np.any(closes <= 0):
         raise ValueError("价格必须严格大于 0")
     return opens, highs, lows, closes, sig_arr
-
-
-Tuple_BarArrays = tuple[np.ndarray, np.ndarray, np.ndarray, np.ndarray, np.ndarray]
 
 
 # ---------------------------------------------------------------------------
@@ -144,10 +157,7 @@ def run_quantdinger_secondary_backtest(
         delta_shares = target_shares - shares
 
         if abs(delta_shares) > 1e-9:
-            notional = abs(delta_shares) * exec_open
-            fee = notional * cost_rate
             if delta_shares > 0:
-                # 买单受现金约束，扣除成本后反算可买股数
                 max_affordable = max(0.0, cash / (exec_open * (1.0 + cost_rate)))
                 buy_shares = min(delta_shares, max_affordable)
                 actual_notional = buy_shares * exec_open
@@ -184,15 +194,16 @@ def run_quantdinger_secondary_backtest(
 
 
 # ---------------------------------------------------------------------------
-# 2. Nautilus 风格事件驱动撮合复核引擎
+# 2. 真实 NautilusTrader BacktestEngine 事件驱动撮合复核引擎
 # ---------------------------------------------------------------------------
 
 @dataclass
 class EventFill:
     bar_index: int
     date: str
-    side: str          # "BUY" / "SELL"
-    reason: str        # "signal_open" / "stop_loss" / "take_profit"
+    side: str
+    order_type: str
+    reason: str
     quantity: float
     fill_price: float
     commission: float
@@ -202,6 +213,7 @@ def run_nautilus_event_driven_verification(
     bars_df: pd.DataFrame,
     signals: Sequence[int],
     *,
+    symbol: str = "SIM",
     initial_cash: float = 100_000.0,
     position_weight: float = 1.0,
     fee_bps: float = 10.0,
@@ -210,178 +222,312 @@ def run_nautilus_event_driven_verification(
     take_profit_pct: Optional[float] = None,
     periods_per_year: int = 252,
 ) -> Dict[str, Any]:
-    """Nautilus 风格严格事件驱动逐 Bar 复核引擎（仅做多）。
+    """使用真实 `nautilus_trader.backtest.engine.BacktestEngine` 执行事件驱动复核（仅做多）。
 
-    事件流（单根 Bar t）：
-    1. 若存在 t-1 日收盘挂出的待成交订单 -> 在 Bar t 开盘按开盘价 + 滑点撮合（生成 EventFill）。
-    2. 若当前持仓且配置了 stop_loss_pct / take_profit_pct -> 检查 Bar t 盘中 Low/High 触发：
-       - 若盘中同时触发止损与止盈，按保守口径优先触发止损。
-       - 跳空跌破止损价时按 min(open, stop_price) 成交（更贴近真实跳空滑点）。
-    3. Bar t 收盘盯市记录净值。
-    4. Bar t 收盘读取 signals[t]，决定是否向 Bar t+1 挂单（绝不在 Bar t 当日成交）。
+    硬性约束：
+    - 必须调用真实安装的 `nautilus_trader`；未安装时直接抛 RuntimeError，绝不使用自研循环替代。
+    - 每个交易日构造 2 个真实 Bar 事件（14:30 UTC 开盘 Bar + 21:00 UTC 盘中/收盘 Bar）：
+      * t 日收盘（21:00 UTC）读取 signals[t]，挂起次日开盘意图（绝不在当日成交）。
+      * t+1 日开盘（14:30 UTC）通过 `OrderFactory.market` 提交真实市价单由 BacktestEngine 撮合。
+      * 建仓回调 `on_position_opened` 通过 `OrderFactory.stop_market` / `OrderFactory.limit`
+        挂出真实止损单与止盈单，由 BacktestEngine 在盘中 Bar（21:00 UTC）自动按 High/Low 撮合。
     """
+    if not is_nautilus_trader_installed():
+        raise RuntimeError(
+            "真实 nautilus_trader 未安装，无法执行事件驱动复核（请在虚拟环境中安装 nautilus_trader）。"
+        )
     if initial_cash <= 0:
         raise ValueError("initial_cash 必须大于 0")
+    if not (0.0 < position_weight <= 1.0):
+        raise ValueError("position_weight 必须在 (0, 1] 之间")
     if stop_loss_pct is not None and stop_loss_pct <= 0:
         raise ValueError("stop_loss_pct 必须大于 0")
     if take_profit_pct is not None and take_profit_pct <= 0:
         raise ValueError("take_profit_pct 必须大于 0")
 
+    import nautilus_trader
+    from nautilus_trader.backtest.engine import BacktestEngine, BacktestEngineConfig
+    from nautilus_trader.backtest.models import MakerTakerFeeModel
+    from nautilus_trader.config import LoggingConfig, StrategyConfig
+    from nautilus_trader.model.currencies import USD
+    from nautilus_trader.model.data import Bar, BarSpecification, BarType
+    from nautilus_trader.model.enums import (
+        AccountType,
+        AggregationSource,
+        BarAggregation,
+        OmsType,
+        OrderSide,
+        PriceType,
+    )
+    from nautilus_trader.model.identifiers import InstrumentId, Symbol, Venue
+    from nautilus_trader.model.instruments import Equity
+    from nautilus_trader.model.objects import Money, Price, Quantity
+    from nautilus_trader.trading.strategy import Strategy
+
     opens, highs, lows, closes, sig_arr = _validate_ohlc_and_signals(bars_df, signals)
     sig_arr = np.where(sig_arr > 0, 1, 0)
-    dates = [str(idx)[:10] for idx in bars_df.index]
     n = len(closes)
 
-    fee_rate = fee_bps / 10_000.0
-    slip_rate = slippage_bps / 10_000.0
+    # 统一将索引规范为 UTC 交易日时间戳，并构造每日开盘(14:30 UTC) + 盘中/收盘(21:00 UTC) 双事件 Bar
+    ts_index = pd.DatetimeIndex(pd.to_datetime(bars_df.index))
+    if ts_index.tz is None:
+        ts_index = ts_index.tz_localize("UTC")
+    else:
+        ts_index = ts_index.tz_convert("UTC")
+    # 去时间部分保留自然日，确保单调递增
+    day_stamps = ts_index.normalize()
+    for i in range(1, len(day_stamps)):
+        if day_stamps[i] <= day_stamps[i - 1]:
+            day_stamps = pd.date_range(day_stamps[0], periods=n, freq="B", tz="UTC")
+            break
+    dates_str = [d.strftime("%Y-%m-%d") for d in day_stamps]
 
-    cash = float(initial_cash)
-    qty = 0.0
-    entry_price: Optional[float] = None
-    pending_order: Optional[str] = None  # "BUY" | "SELL" | None
+    venue = Venue("XNAS")
+    sym = Symbol(symbol.strip().upper() or "SIM")
+    inst_id = InstrumentId(sym, venue)
+    total_cost_rate = Decimal(str((fee_bps + slippage_bps) / 10_000.0))
 
-    fills: List[EventFill] = []
-    roundtrip_returns: List[float] = []
-    equity = np.empty(n, dtype=float)
+    instrument = Equity(
+        instrument_id=inst_id,
+        raw_symbol=sym,
+        currency=USD,
+        price_precision=4,
+        price_increment=Price.from_str("0.0001"),
+        lot_size=Quantity.from_int(1),
+        ts_event=0,
+        ts_init=0,
+        maker_fee=total_cost_rate,
+        taker_fee=total_cost_rate,
+    )
+    bar_type = BarType(
+        inst_id,
+        BarSpecification(1, BarAggregation.MINUTE, PriceType.LAST),
+        AggregationSource.EXTERNAL,
+    )
 
-    for t in range(n):
-        bar_open = float(opens[t])
-        bar_high = float(highs[t])
-        bar_low = float(lows[t])
-        bar_close = float(closes[t])
+    nt_bars: List[Bar] = []
+    ts_to_day_idx: Dict[int, int] = {}
+    qty_vol = instrument.make_qty(1_000_000)
 
-        # Step 1: 撮合 t-1 收盘挂出的订单（在 t 日开盘）
-        if pending_order == "BUY" and qty == 0.0:
-            fill_px = bar_open * (1.0 + slip_rate)
-            alloc_cash = cash * position_weight
-            buy_qty = alloc_cash / (fill_px * (1.0 + fee_rate))
-            if buy_qty > 0:
-                notional = buy_qty * fill_px
-                comm = notional * fee_rate
-                cash -= notional + comm
-                qty = buy_qty
-                entry_price = fill_px
-                fills.append(
-                    EventFill(
-                        bar_index=t,
-                        date=dates[t],
-                        side="BUY",
-                        reason="signal_open",
-                        quantity=float(buy_qty),
-                        fill_price=float(fill_px),
-                        commission=float(comm),
-                    )
+    for i in range(n):
+        o = float(opens[i])
+        h = max(float(highs[i]), o, float(closes[i]))
+        l = min(float(lows[i]), o, float(closes[i]))
+        c = float(closes[i])
+        ts_open = int((day_stamps[i] + pd.Timedelta(hours=14, minutes=30)).value)
+        ts_close = int((day_stamps[i] + pd.Timedelta(hours=21, minutes=0)).value)
+        ts_to_day_idx[ts_open] = i
+        ts_to_day_idx[ts_close] = i
+
+        p_o = instrument.make_price(o)
+        nt_bars.append(Bar(bar_type, p_o, p_o, p_o, p_o, qty_vol, ts_open, ts_open))
+        nt_bars.append(
+            Bar(
+                bar_type,
+                p_o,
+                instrument.make_price(h),
+                instrument.make_price(l),
+                instrument.make_price(c),
+                qty_vol,
+                ts_close,
+                ts_close,
+            )
+        )
+
+    daily_equity = np.full(n, float(initial_cash), dtype=float)
+    cost_rate_f = float(total_cost_rate)
+
+    class _SignalReplayStrategy(Strategy):
+        def __init__(self, config: StrategyConfig) -> None:
+            super().__init__(config)
+            self._bar_seq = 0
+            self._pending_action: Optional[str] = None  # "BUY" | "SELL" | None
+
+        def on_start(self) -> None:
+            self.subscribe_bars(bar_type)
+
+        def _current_equity(self) -> float:
+            acct = self.portfolio.account(venue)
+            cash_total = float(acct.balance_total(USD).as_double()) if acct is not None else float(initial_cash)
+            pos_net = float(self.portfolio.net_position(inst_id))
+            if pos_net != 0.0:
+                last_bar = self.cache.bar(bar_type)
+                mark_px = float(last_bar.close) if last_bar is not None else 0.0
+                return cash_total + pos_net * mark_px
+            return cash_total
+
+        def on_bar(self, bar: Bar) -> None:
+            day_idx = self._bar_seq // 2
+            is_open_bar = (self._bar_seq % 2) == 0
+
+            if is_open_bar:
+                net_pos = float(self.portfolio.net_position(inst_id))
+                if self._pending_action == "BUY" and net_pos == 0.0:
+                    acct = self.portfolio.account(venue)
+                    free_cash = float(acct.balance_free(USD).as_double()) if acct is not None else 0.0
+                    open_px = float(bar.open)
+                    alloc_cash = free_cash * position_weight
+                    # 留出极小缓冲防止整数股向下取整后仍触发现金不足拒单
+                    raw_shares = int(math.floor(alloc_cash / (open_px * (1.0 + cost_rate_f + 1e-6))))
+                    if raw_shares >= 1:
+                        order = self.order_factory.market(
+                            instrument_id=inst_id,
+                            order_side=OrderSide.BUY,
+                            quantity=instrument.make_qty(raw_shares),
+                        )
+                        self.submit_order(order)
+                elif self._pending_action == "SELL" and net_pos > 0.0:
+                    self.cancel_all_orders(inst_id)
+                    self.close_all_positions(inst_id)
+                self._pending_action = None
+            else:
+                # 当日收盘：记录真实逐日盯市净值，并读取 signals[day_idx] 生成次日开盘意图
+                if 0 <= day_idx < n:
+                    daily_equity[day_idx] = self._current_equity()
+                if day_idx < n - 1:
+                    want_long = int(sig_arr[day_idx]) == 1
+                    net_pos = float(self.portfolio.net_position(inst_id))
+                    if want_long and net_pos == 0.0:
+                        self._pending_action = "BUY"
+                    elif (not want_long) and net_pos > 0.0:
+                        self._pending_action = "SELL"
+
+            self._bar_seq += 1
+
+        def on_position_opened(self, event: Any) -> None:
+            entry_px = float(event.avg_px_open)
+            qty_obj = event.quantity
+            if stop_loss_pct is not None:
+                sl_px = max(0.0001, entry_px * (1.0 - stop_loss_pct))
+                sl_order = self.order_factory.stop_market(
+                    instrument_id=inst_id,
+                    order_side=OrderSide.SELL,
+                    quantity=qty_obj,
+                    trigger_price=instrument.make_price(sl_px),
+                    reduce_only=True,
                 )
-        elif pending_order == "SELL" and qty > 0.0:
-            fill_px = bar_open * (1.0 - slip_rate)
-            notional = qty * fill_px
-            comm = notional * fee_rate
-            cash += notional - comm
-            if entry_price and entry_price > 0:
-                roundtrip_returns.append(float(fill_px / entry_price - 1.0 - 2.0 * fee_rate))
-            fills.append(
+                self.submit_order(sl_order)
+            if take_profit_pct is not None:
+                tp_px = entry_px * (1.0 + take_profit_pct)
+                tp_order = self.order_factory.limit(
+                    instrument_id=inst_id,
+                    order_side=OrderSide.SELL,
+                    quantity=qty_obj,
+                    price=instrument.make_price(tp_px),
+                    reduce_only=True,
+                )
+                self.submit_order(tp_order)
+
+        def on_position_closed(self, event: Any) -> None:
+            self.cancel_all_orders(inst_id)
+
+    engine = BacktestEngine(
+        config=BacktestEngineConfig(logging=LoggingConfig(log_level="ERROR"))
+    )
+    try:
+        engine.add_venue(
+            venue=venue,
+            oms_type=OmsType.NETTING,
+            account_type=AccountType.CASH,
+            base_currency=USD,
+            starting_balances=[Money(initial_cash, USD)],
+            fee_model=MakerTakerFeeModel(),
+            bar_execution=True,
+            reject_stop_orders=False,
+        )
+        engine.add_instrument(instrument)
+        engine.add_data(nt_bars)
+        engine.add_strategy(_SignalReplayStrategy(StrategyConfig()))
+        engine.run()
+
+        fills_df = engine.trader.generate_order_fills_report()
+        pos_df = engine.trader.generate_positions_report()
+    finally:
+        engine.dispose()
+
+    fills_list: List[EventFill] = []
+    if fills_df is not None and not fills_df.empty:
+        for _, row in fills_df.iterrows():
+            ts_last = pd.Timestamp(row["ts_last"])
+            ts_ns = int(ts_last.value)
+            b_idx = ts_to_day_idx.get(ts_ns, -1)
+            if b_idx < 0:
+                dt_str = ts_last.strftime("%Y-%m-%d")
+                b_idx = dates_str.index(dt_str) if dt_str in dates_str else 0
+            else:
+                dt_str = dates_str[b_idx]
+
+            otype = str(row.get("type", "MARKET"))
+            if otype == "STOP_MARKET":
+                reason = "stop_loss"
+            elif otype == "LIMIT":
+                reason = "take_profit"
+            else:
+                reason = "signal_open"
+
+            comm_val = 0.0
+            raw_comm = row.get("commissions")
+            if isinstance(raw_comm, (list, tuple)) and raw_comm:
+                first = str(raw_comm[0]).split()[0]
+                try:
+                    comm_val = float(first)
+                except ValueError:
+                    comm_val = 0.0
+            elif isinstance(raw_comm, str) and raw_comm.strip():
+                try:
+                    comm_val = float(raw_comm.strip().lstrip("[").split()[0].strip("'\""))
+                except ValueError:
+                    comm_val = 0.0
+
+            fills_list.append(
                 EventFill(
-                    bar_index=t,
-                    date=dates[t],
-                    side="SELL",
-                    reason="signal_open",
-                    quantity=float(qty),
-                    fill_price=float(fill_px),
-                    commission=float(comm),
+                    bar_index=int(b_idx),
+                    date=dt_str,
+                    side=str(row.get("side", "")),
+                    order_type=otype,
+                    reason=reason,
+                    quantity=float(row.get("filled_qty", row.get("quantity", 0.0))),
+                    fill_price=float(row.get("avg_px", 0.0)),
+                    commission=comm_val,
                 )
             )
-            qty = 0.0
-            entry_price = None
-        pending_order = None
 
-        # Step 2: 盘中风控事件（止损 / 止盈），同日双触及保守优先止损
-        if qty > 0.0 and entry_price is not None:
-            sl_price = entry_price * (1.0 - stop_loss_pct) if stop_loss_pct is not None else None
-            tp_price = entry_price * (1.0 + take_profit_pct) if take_profit_pct is not None else None
+    closed_roundtrips = 0
+    win_rate: Optional[float] = None
+    if pos_df is not None and not pos_df.empty and "realized_pnl" in pos_df.columns:
+        pnl_vals: List[float] = []
+        for raw_pnl in pos_df["realized_pnl"]:
+            try:
+                val = float(str(raw_pnl).split()[0])
+                pnl_vals.append(val)
+            except (ValueError, IndexError):
+                continue
+        if pnl_vals:
+            closed_roundtrips = len(pnl_vals)
+            win_rate = float(np.mean([1.0 if p > 0.0 else 0.0 for p in pnl_vals]))
 
-            hit_sl = sl_price is not None and bar_low <= sl_price
-            hit_tp = tp_price is not None and bar_high >= tp_price
-
-            if hit_sl:
-                raw_exit = min(bar_open, sl_price)  # type: ignore[arg-type]
-                fill_px = raw_exit * (1.0 - slip_rate)
-                notional = qty * fill_px
-                comm = notional * fee_rate
-                cash += notional - comm
-                roundtrip_returns.append(float(fill_px / entry_price - 1.0 - 2.0 * fee_rate))
-                fills.append(
-                    EventFill(
-                        bar_index=t,
-                        date=dates[t],
-                        side="SELL",
-                        reason="stop_loss",
-                        quantity=float(qty),
-                        fill_price=float(fill_px),
-                        commission=float(comm),
-                    )
-                )
-                qty = 0.0
-                entry_price = None
-            elif hit_tp:
-                raw_exit = max(bar_open, tp_price)  # type: ignore[arg-type]
-                fill_px = raw_exit * (1.0 - slip_rate)
-                notional = qty * fill_px
-                comm = notional * fee_rate
-                cash += notional - comm
-                roundtrip_returns.append(float(fill_px / entry_price - 1.0 - 2.0 * fee_rate))
-                fills.append(
-                    EventFill(
-                        bar_index=t,
-                        date=dates[t],
-                        side="SELL",
-                        reason="take_profit",
-                        quantity=float(qty),
-                        fill_price=float(fill_px),
-                        commission=float(comm),
-                    )
-                )
-                qty = 0.0
-                entry_price = None
-
-        # Step 3: 收盘逐日盯市
-        equity[t] = cash + qty * bar_close
-
-        # Step 4: 收盘生成 t+1 挂单（最后一日不挂单）
-        if t < n - 1:
-            want_long = int(sig_arr[t]) == 1
-            if want_long and qty == 0.0:
-                pending_order = "BUY"
-            elif (not want_long) and qty > 0.0:
-                pending_order = "SELL"
-
-    metrics = _compute_equity_metrics(equity, periods_per_year=periods_per_year)
-    win_rate = (
-        float(np.mean([1.0 if r > 0 else 0.0 for r in roundtrip_returns]))
-        if roundtrip_returns
-        else None
-    )
+    metrics = _compute_equity_metrics(daily_equity, periods_per_year=periods_per_year)
     return {
-        "engine": "nautilus_event_driven_verifier_v1",
-        "nautilus_trader_installed": is_nautilus_trader_installed(),
-        "runtime_backend": (
-            "nautilus_trader_available"
-            if is_nautilus_trader_installed()
-            else "builtin_nautilus_compatible_event_engine"
-        ),
+        "engine": "nautilus_trader_backtest_engine",
+        "nautilus_trader_installed": True,
+        "nautilus_trader_version": str(getattr(nautilus_trader, "__version__", "unknown")),
+        "runtime_backend": "nautilus_trader",
         "execution_timing": "t_close_signal_to_t_plus_1_open_with_intraday_sl_tp",
         "initial_cash": float(initial_cash),
-        "final_equity": float(equity[-1]),
-        "fill_count": len(fills),
-        "closed_roundtrips": len(roundtrip_returns),
+        "final_equity": float(daily_equity[-1]),
+        "fill_count": len(fills_list),
+        "closed_roundtrips": int(closed_roundtrips),
         "roundtrip_win_rate": win_rate,
         "metrics": metrics,
-        "fills": [asdict(f) for f in fills[:200]],  # 避免超大响应体，最多回传前 200 笔
-        "daily_returns": (np.diff(equity) / np.where(equity[:-1] == 0.0, 1.0, equity[:-1])).tolist(),
+        "fills": [asdict(f) for f in fills_list[:200]],
+        "daily_returns": (
+            np.diff(daily_equity) / np.where(daily_equity[:-1] == 0.0, 1.0, daily_equity[:-1])
+        ).tolist(),
     }
 
 
 # ---------------------------------------------------------------------------
-# 3. 统一交叉复核（初筛 VectorBT vs QuantDinger 二道关 vs Nautilus 事件驱动）
+# 3. 统一交叉复核（初筛 VectorBT vs QuantDinger 二道关 vs 真实 NautilusTrader）
 # ---------------------------------------------------------------------------
 
 def run_crosscheck_verification(
@@ -399,7 +545,7 @@ def run_crosscheck_verification(
     max_sharpe_diff: float = 0.35,
     periods_per_year: int = 252,
 ) -> Dict[str, Any]:
-    """同时运行 QuantDinger 二道关与 Nautilus 事件驱动复核，并与初筛指标做一致性校验。"""
+    """同时运行 QuantDinger 二道关与真实 NautilusTrader 事件驱动复核，并与初筛指标做一致性校验。"""
     secondary = run_quantdinger_secondary_backtest(
         bars_df,
         signals,
@@ -427,7 +573,6 @@ def run_crosscheck_verification(
 
     sec_vs_nau_ret_diff = abs(sec_m["total_return"] - nau_m["total_return"])
     sec_vs_nau_sr_diff = abs(sec_m["sharpe_ann"] - nau_m["sharpe_ann"])
-    # 当启用盘中止损/止盈时，事件驱动与纯收盘信号的二道关预期有合理差异，否则应高度一致
     has_intraday_stops = stop_loss_pct is not None or take_profit_pct is not None
     engines_aligned = True if has_intraday_stops else (
         sec_vs_nau_ret_diff <= max_total_return_diff and sec_vs_nau_sr_diff <= max_sharpe_diff

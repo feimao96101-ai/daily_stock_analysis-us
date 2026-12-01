@@ -16,6 +16,7 @@ from __future__ import annotations
 import json
 import re
 import threading
+from datetime import date, datetime
 from pathlib import Path
 from typing import Any
 
@@ -76,6 +77,32 @@ def get_history(code: object, *, lookback_days: int = 120, path: str | Path | No
     return out
 
 
+def cache_staleness(last_day: date, *, now: datetime | None = None) -> tuple[str | None, int | None, date | None]:
+    """Compare the cache's last bar with the latest completed NYSE session.
+
+    Returns (message, lag_sessions, expected_day). lag_sessions is None when the
+    calendar is unavailable; that is reported too instead of assumed fresh.
+    The nightly update runs after US midnight ET, so for a few hours after each
+    close a 1-session lag is expected; it is still reported so the page says which
+    day the numbers are from.
+    """
+    from src.core.trading_calendar import get_effective_trading_date, get_trading_dates
+
+    expected = get_effective_trading_date("us", current_time=now)
+    if last_day >= expected:
+        return None, 0, expected
+    sessions = get_trading_dates("us", last_day, expected)
+    if sessions is None:
+        return (f"美股日线缓存截止 {last_day.isoformat()}，交易日历不可用，无法确认是否过期；"
+                f"本次选股按该日数据计算", None, expected)
+    lag = max(len(sessions) - 1, 0)  # sessions after last_day up to and including expected
+    if lag == 0:
+        return None, 0, expected
+    return (f"美股日线缓存截止 {last_day.isoformat()}，比最近已收盘交易日 {expected.isoformat()} "
+            f"落后 {lag} 个交易日；本次选股用的是旧数据（每晚美东 01:07 自动更新，"
+            f"见 data/us_daily/update.log）", lag, expected)
+
+
 def _read_json(path: Path) -> dict[str, Any]:
     try:
         return json.loads(path.read_text(encoding="utf-8"))
@@ -89,8 +116,14 @@ def build_snapshot(
     fundamentals_path: str | Path | None = None,
     sectors_path: str | Path | None = None,
     volume_window: int = 20,
+    now: datetime | None = None,
 ) -> pd.DataFrame:
-    """Snapshot rows for every cached ticker on the latest common trading day."""
+    """Snapshot rows for every cached ticker on the latest common trading day.
+
+    A cache that lags the latest completed NYSE session is still used (yesterday's
+    data beats a half-empty live fetch), but never silently: the lag is reported in
+    ``source_errors`` and ``attrs['cache_stale']`` so the page shows it.
+    """
     file = Path(path or DEFAULT_DAILY_FILE)
     frame, _ = _load(file)
     dates = sorted(frame["date"].unique())
@@ -141,6 +174,12 @@ def build_snapshot(
     missing_fund = int(df["total_mv"].isna().sum())
     if missing_fund:
         source_errors.append(f"{missing_fund} symbol(s) without cached shares outstanding (market cap / turnover unavailable)")
+    stale_message, lag_sessions, expected_day = cache_staleness(pd.Timestamp(last_day).date(), now=now)
+    if stale_message:
+        source_errors.insert(0, stale_message)
+    df.attrs["cache_stale"] = lag_sessions != 0  # None = calendar unknown, not assumed fresh
+    df.attrs["cache_lag_sessions"] = lag_sessions
+    df.attrs["cache_expected_trading_date"] = expected_day.isoformat() if expected_day else None
     df.attrs["snapshot_source"] = CACHE_SOURCE
     df.attrs["snapshot_trading_date"] = pd.Timestamp(last_day).date().isoformat()
     df.attrs["source_errors"] = source_errors

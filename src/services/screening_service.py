@@ -1316,7 +1316,7 @@ class ScreeningService:
         *,
         strategy: str,
         market: str,
-        max_results: int,
+        max_results: Optional[int] = None,
         selection_seed: str = "",
         progress_callback: Callable[[int, str], None] | None = None,
     ) -> Dict[str, Any]:
@@ -1324,6 +1324,11 @@ class ScreeningService:
         _ensure_screening_available_for_use()
         _ensure_supported_market(market)
         _ensure_supported_strategy(strategy)
+        # An omitted request override means "use the strategy yaml max_output".
+        # Resolve it up front so LLM candidate sizing, slicing and the response
+        # all see the same concrete value.
+        if max_results is None:
+            max_results = _resolve_strategy_max_output(strategy)
 
         candidate_context_cache: Dict[str, Dict[str, Any]] = {}
         try:
@@ -1367,7 +1372,7 @@ class ScreeningService:
             raw_data,
             factor_weights=strategy_factor_weights,
         )
-        selected = candidates[:max_results]
+        selected = candidates[:max_results] if max_results is not None else candidates
         _emit_screening_progress(
             progress_callback,
             92,
@@ -1424,6 +1429,7 @@ class ScreeningService:
             "result_variant_rotated_slots": raw_data.get("result_variant_rotated_slots") or 0,
             "funnel": _list_dict_values(raw_data.get("funnel")),
             "strategy_max_output": raw_data.get("strategy_max_output"),
+            "max_results": max_results,
         }
         if self.db_manager is not None:
             self.db_manager.save_screening_run(response)
@@ -1880,6 +1886,15 @@ def _screening_source_from_error(error: str) -> str:
     return match.group(1).lower() if match else "unknown"
 
 
+def _resolve_strategy_max_output(strategy: str) -> Optional[int]:
+    """Return the strategy yaml ``screening.max_output`` or None if unknown."""
+    for item in _list_strategies():
+        if item.get("id") == strategy:
+            value = item.get("max_output")
+            return value if isinstance(value, int) and value > 0 else None
+    return None
+
+
 def _ensure_supported_strategy(strategy: str) -> None:
     strategies = _list_strategies()
     if not strategies:
@@ -1895,7 +1910,7 @@ def _ensure_supported_strategy(strategy: str) -> None:
 def _call_screening_screen(
     strategy: str,
     market: str,
-    max_results: int,
+    max_results: Optional[int],
     config: Config,
     *,
     selection_seed: str = "",

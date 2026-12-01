@@ -2580,6 +2580,70 @@ class ScreeningOpportunitiesApiTestCase(unittest.TestCase):
             "正在执行 LLM 候选重排",
         )
 
+    def test_screen_without_max_results_uses_strategy_max_output(self) -> None:
+        """Omitting max_results applies the strategy yaml ``screening.max_output``."""
+        config = self._config(enabled=True)
+        screen_mock = MagicMock(
+            return_value={
+                "candidates": [
+                    {"code": f"60000{i}", "score": 90 - i, "reason": "pick"} for i in range(4)
+                ],
+                "strategy_max_output": 2,
+            }
+        )
+        fake_module = _make_screening_core(
+            screen=screen_mock,
+            list_strategies=lambda: [
+                {"id": "dual_low", "name": "双低选股", "category": "价值", "max_output": 2},
+            ],
+        )
+
+        with _patch_screening_core(fake_module):
+            request = screening_endpoint.ScreeningScreenRequest(market="cn", strategy="dual_low")
+            self.assertIsNone(request.max_results)
+            payload = self._screen(config, market="cn", strategy="dual_low")
+
+        self.assertEqual(screen_mock.call_args.kwargs["max_output"], 2)
+        self.assertEqual(payload["max_results"], 2)
+        self.assertEqual(payload["strategy_max_output"], 2)
+        self.assertEqual(payload["candidate_count"], 2)
+
+    def test_start_screen_task_without_max_results_reports_strategy_default(self) -> None:
+        config = self._config(enabled=True)
+        fake_queue = MagicMock()
+        fake_queue.submit_background_task.return_value = SimpleNamespace(
+            task_id="screen-task-2",
+            trace_id="screen-task-2",
+            status=QueueTaskStatus.PENDING,
+            message="Screening 选股任务已提交",
+        )
+        fake_module = _make_screening_core(
+            list_strategies=lambda: [
+                {"id": "dual_low", "name": "双低选股", "category": "价值", "max_output": 4},
+            ],
+        )
+
+        with (
+            _patch_screening_core(fake_module),
+            patch("api.v1.endpoints.screening.get_task_queue", return_value=fake_queue),
+            patch.object(
+                screening_endpoint.ScreeningService,
+                "screen",
+                return_value={"enabled": True, "candidates": [], "candidate_count": 0},
+            ) as screen_mock,
+        ):
+            payload = screening_endpoint.screening_start_screen_task(
+                screening_endpoint.ScreeningScreenRequest(market="cn", strategy="dual_low"),
+                http_request=self._request(),
+                config=config,
+            )
+            fake_queue.submit_background_task.call_args.args[0]()
+
+        self.assertEqual(payload.max_results, 4)
+        self.assertEqual(payload.strategy_max_output, 4)
+        # The service receives None and resolves the strategy default itself.
+        self.assertIsNone(screen_mock.call_args.kwargs["max_results"])
+
     def test_screen_task_status_returns_screening_result(self) -> None:
         task = TaskInfo(
             task_id="screen-task-1",

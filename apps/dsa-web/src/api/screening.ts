@@ -289,7 +289,8 @@ export type ScreeningScreenAccepted = {
   message: string;
   strategy: string;
   market: string;
-  maxResults: number;
+  maxResults?: number | null;
+  strategyMaxOutput?: number | null;
 };
 
 export type ScreeningScreenTaskStatus = {
@@ -396,21 +397,23 @@ export const screeningApi = {
     return toCamelCase<ScreeningStatus>(response.data);
   },
 
-  async screen(payload: { market: string; strategy: string; maxResults: number }): Promise<ScreeningScreenResponse> {
+  async screen(payload: { market: string; strategy: string; maxResults?: number | null }): Promise<ScreeningScreenResponse> {
     const response = await apiClient.post<Record<string, unknown>>('/api/v1/screening/screen', {
       market: payload.market,
       strategy: payload.strategy,
-      max_results: payload.maxResults,
+      // Omitted/null → backend uses the strategy yaml max_output.
+      max_results: payload.maxResults ?? undefined,
       variant_seed: getScreeningVariantSeed(),
     }, { timeout: SCREENING_SCREEN_TIMEOUT_MS });
     return toCamelCase<ScreeningScreenResponse>(response.data);
   },
 
-  async startScreen(payload: { market: string; strategy: string; maxResults: number }): Promise<ScreeningScreenAccepted> {
+  async startScreen(payload: { market: string; strategy: string; maxResults?: number | null }): Promise<ScreeningScreenAccepted> {
     const response = await apiClient.post<Record<string, unknown>>('/api/v1/screening/screen/tasks', {
       market: payload.market,
       strategy: payload.strategy,
-      max_results: payload.maxResults,
+      // Omitted/null → backend uses the strategy yaml max_output.
+      max_results: payload.maxResults ?? undefined,
       variant_seed: getScreeningVariantSeed(),
     });
     return toCamelCase<ScreeningScreenAccepted>(response.data);

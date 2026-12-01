@@ -15,7 +15,11 @@ from src.config import Config
 from src.services.screening.config import Config as ScreeningRuntimeConfig
 from src.services.screening.filter import check_hard_filters, validate_check_snapshot
 from src.services.screening.strategy import load_all_strategies
-from src.services.screening_service import ScreeningService, _ensure_screening_enabled
+from src.services.screening_service import (
+    ScreeningService,
+    _ensure_screening_enabled,
+    _resolve_strategy_max_output,
+)
 from src.services.system_config_service import ConfigConflictError, SystemConfigService
 from src.services.task_queue import TaskStatus as QueueTaskStatus
 from src.services.task_queue import get_task_queue
@@ -27,7 +31,8 @@ router = APIRouter()
 class ScreeningScreenRequest(BaseModel):
     market: str = Field("cn", min_length=1, max_length=16)
     strategy: str = Field("dual_low", min_length=1, max_length=64)
-    max_results: int = Field(20, ge=1, le=100)
+    # None = use the selected strategy yaml ``screening.max_output``.
+    max_results: Optional[int] = Field(None, ge=1, le=100)
     variant_seed: str = Field("", max_length=128)
 
 
@@ -89,7 +94,9 @@ class ScreeningScreenAccepted(BaseModel):
     message: str
     strategy: str
     market: str
-    max_results: int
+    # Effective output count: the request override, else the strategy default.
+    max_results: Optional[int] = None
+    strategy_max_output: Optional[int] = None
 
 
 class ScreeningScreenTaskStatus(BaseModel):
@@ -205,6 +212,7 @@ def screening_start_screen_task(
 ) -> ScreeningScreenAccepted:
     task_id = uuid.uuid4().hex
     task_queue = get_task_queue()
+    strategy_max_output = _resolve_strategy_max_output(request.strategy)
 
     def run_screen() -> Dict[str, Any]:
         task_queue.update_task_progress(
@@ -246,7 +254,8 @@ def screening_start_screen_task(
         message=task.message or "选股任务已提交",
         strategy=request.strategy,
         market=request.market,
-        max_results=request.max_results,
+        max_results=request.max_results or strategy_max_output,
+        strategy_max_output=strategy_max_output,
     )
 
 

@@ -1130,11 +1130,59 @@ describe('StockScreeningPage', () => {
 
     fireEvent.click(screen.getByRole('button', { name: /运行选股/ }));
     await waitFor(() => expect(screenStocks).toHaveBeenCalledTimes(1));
+    // No manual override: the backend applies the strategy yaml max_output.
     expect(screenStocks).toHaveBeenCalledWith({
       market: 'us',
       strategy: 'us_trend_following',
-      maxResults: 3,
+      maxResults: undefined,
     });
+  });
+
+  it('syncs the result limit to the selected strategy max_output and resets manual overrides on switch', async () => {
+    // A legacy persisted entry with a stale 12 must not leak into the form.
+    window.sessionStorage.setItem(
+      'dsa.screening.activeScreenTask.v1',
+      JSON.stringify({ taskId: 'legacy-task', market: 'us', strategy: 'us_liquid_momentum', maxResults: 12 }),
+    );
+    getStrategies.mockResolvedValueOnce({
+      enabled: true,
+      strategies: [
+        { id: 'us_liquid_momentum', name: '美股动量', description: 'desc', category: '动量', marketScope: ['us'], maxOutput: 7 },
+        { id: 'us_trend_following', name: '美股趋势跟踪', description: 'desc', category: '趋势', marketScope: ['us'], maxOutput: 4 },
+      ],
+      strategyCount: 2,
+    });
+    getScreeningStatus.mockResolvedValueOnce({ enabled: true, available: true });
+    screenStocks.mockResolvedValue({ enabled: true, candidates: [], candidateCount: 0 });
+
+    render(<StockScreeningPage />);
+    expect(await screen.findByText('选股已开启')).toBeInTheDocument();
+
+    const limitInput = screen.getByRole('spinbutton', { name: /返回数量/ }) as HTMLInputElement;
+    await waitFor(() => expect(limitInput.value).toBe('7'));
+    expect(screen.getByTestId('screening-max-results-hint')).toHaveTextContent('策略默认 7');
+
+    const strategySelect = screen.getByLabelText('策略') as HTMLSelectElement;
+    fireEvent.change(strategySelect, { target: { value: 'us_trend_following' } });
+    await waitFor(() => expect(limitInput.value).toBe('4'));
+    expect(screen.getByTestId('screening-max-results-hint')).toHaveTextContent('策略默认 4');
+
+    // A manual value is kept and submitted as an override.
+    fireEvent.change(limitInput, { target: { value: '9' } });
+    expect(limitInput.value).toBe('9');
+    expect(screen.getByTestId('screening-max-results-hint')).toHaveTextContent('已覆盖策略默认 4');
+    fireEvent.click(screen.getByRole('button', { name: /运行选股/ }));
+    await waitFor(() => expect(screenStocks).toHaveBeenCalledTimes(1));
+    expect(screenStocks).toHaveBeenLastCalledWith({
+      market: 'us',
+      strategy: 'us_trend_following',
+      maxResults: 9,
+    });
+
+    // Switching strategy drops the override and applies the new strategy default.
+    fireEvent.change(strategySelect, { target: { value: 'us_liquid_momentum' } });
+    await waitFor(() => expect(limitInput.value).toBe('7'));
+    expect(screen.getByTestId('screening-max-results-hint')).toHaveTextContent('策略默认 7');
   });
 
   it('clears previous screening candidates when strategy changes', async () => {
@@ -1389,8 +1437,8 @@ describe('StockScreeningPage', () => {
     expect(await screen.findByText('旧筛选条件下的候选')).toBeInTheDocument();
     expect(window.sessionStorage.getItem('dsa.screening.activeScreenTask.v1')).toContain('run-1');
 
-    // 修改筛选条件（返回数量 3 -> 5）：当前结果视图清空，但持久化恢复状态必须保留
-    fireEvent.change(screen.getByRole('spinbutton', { name: /返回数量/ }), { target: { value: '5' } });
+    // 修改筛选条件（返回数量 默认 -> 9）：当前结果视图清空，但持久化恢复状态必须保留
+    fireEvent.change(screen.getByRole('spinbutton', { name: /返回数量/ }), { target: { value: '9' } });
     expect(screen.queryByText('旧筛选条件下的候选')).not.toBeInTheDocument();
     expect(window.sessionStorage.getItem('dsa.screening.activeScreenTask.v1')).toContain('run-1');
 

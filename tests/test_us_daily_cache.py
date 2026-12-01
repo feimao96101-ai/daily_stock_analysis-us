@@ -86,3 +86,42 @@ def test_us_auto_daily_fetch_never_touches_a_share_sources(cache_files):
                 g.stop()
     assert hist.attrs["daily_source_order"] == [us_daily_cache.CACHE_SOURCE]
     assert all(m.call_count == 0 for m in mocks.values())
+
+
+def test_snapshot_fresh_cache_has_no_stale_warning(cache_files):
+    from datetime import datetime
+    from zoneinfo import ZoneInfo
+
+    daily, fundamentals, sectors = cache_files  # last bar 2026-11-04 (Wed)
+    now = datetime(2026, 11, 4, 17, 0, tzinfo=ZoneInfo("America/New_York"))
+    snap = us_daily_cache.build_snapshot(path=daily, fundamentals_path=fundamentals,
+                                         sectors_path=sectors, now=now)
+    assert snap.attrs["cache_stale"] is False
+    assert snap.attrs["cache_lag_sessions"] == 0
+    assert not any("缓存截止" in e for e in snap.attrs["source_errors"])
+
+
+def test_snapshot_stale_cache_is_reported_not_silent(cache_files):
+    from datetime import datetime
+    from zoneinfo import ZoneInfo
+
+    daily, fundamentals, sectors = cache_files
+    # Monday before the close: latest completed session is Fri 2026-11-06 -> 2 sessions behind
+    now = datetime(2026, 11, 9, 12, 0, tzinfo=ZoneInfo("America/New_York"))
+    snap = us_daily_cache.build_snapshot(path=daily, fundamentals_path=fundamentals,
+                                         sectors_path=sectors, now=now)
+    assert snap.attrs["cache_stale"] is True
+    assert snap.attrs["cache_lag_sessions"] == 2
+    assert snap.attrs["cache_expected_trading_date"] == "2026-11-06"
+    assert "落后 2 个交易日" in snap.attrs["source_errors"][0]
+    assert len(snap) == 2  # still screened on yesterday's cache, not dropped
+
+
+def test_staleness_reports_when_calendar_unavailable():
+    from datetime import date
+
+    with patch("src.core.trading_calendar.get_trading_dates", return_value=None), \
+         patch("src.core.trading_calendar.get_effective_trading_date", return_value=date(2026, 11, 6)):
+        message, lag, expected = us_daily_cache.cache_staleness(date(2026, 11, 4))
+    assert lag is None and expected == date(2026, 11, 6)
+    assert "无法确认" in message

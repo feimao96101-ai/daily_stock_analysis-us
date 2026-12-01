@@ -98,7 +98,21 @@ type PersistedScreenTask = {
   runId?: string;
   market: string;
   strategy: string;
-  maxResults: number;
+  // Manual output-count override; null/absent means "use the strategy yaml max_output".
+  maxResultsOverride?: number | null;
+};
+
+const FALLBACK_MAX_RESULTS = 5;
+
+const normalizeMaxResultsOverride = (value: unknown): number | null => {
+  if (value === null || value === undefined || value === '') {
+    return null;
+  }
+  const numeric = Number(value);
+  if (!Number.isFinite(numeric) || numeric < 1) {
+    return null;
+  }
+  return Math.min(100, Math.max(1, Math.round(numeric)));
 };
 
 const formatRunCreatedAt = (language: UiLanguage, value: string | null | undefined) => {
@@ -144,13 +158,14 @@ const readPersistedScreenTask = (): PersistedScreenTask | null => {
     if (typeof parsed.taskId !== 'string' || !parsed.taskId.trim()) {
       return null;
     }
-    const restoredMaxResults = Number(parsed.maxResults);
     return {
       taskId: parsed.taskId,
       runId: typeof parsed.runId === 'string' && parsed.runId.trim() ? parsed.runId : undefined,
       market: typeof parsed.market === 'string' && MARKET_IDS.includes(parsed.market) ? parsed.market : 'us',
       strategy: typeof parsed.market === 'string' && MARKET_IDS.includes(parsed.market) && typeof parsed.strategy === 'string' && parsed.strategy.trim() ? parsed.strategy : 'us_liquid_momentum',
-      maxResults: Number.isFinite(restoredMaxResults) ? Math.min(100, Math.max(1, restoredMaxResults)) : 3,
+      // Legacy entries stored a bare `maxResults` (e.g. a stale 12); it is
+      // intentionally ignored so the strategy default applies again.
+      maxResultsOverride: normalizeMaxResultsOverride(parsed.maxResultsOverride),
     };
   } catch {
     return null;
@@ -932,7 +947,9 @@ const StockScreeningPage: React.FC = () => {
   const [market, setMarket] = useState(restoredTask?.market || 'us');
   const [strategy, setStrategy] = useState(restoredTask?.strategy || 'us_liquid_momentum');
   const [strategies, setStrategies] = useState<ScreeningStrategy[]>([]);
-  const [maxResults, setMaxResults] = useState(restoredTask?.maxResults || 3);
+  const [maxResultsOverride, setMaxResultsOverride] = useState<number | null>(
+    restoredTask?.maxResultsOverride ?? null,
+  );
   const [candidates, setCandidates] = useState<ScreeningCandidate[]>([]);
   const [hotspots, setHotspots] = useState<ScreeningHotspot[]>([]);
   const [hotspotsUpdatedAt, setHotspotsUpdatedAt] = useState<string | null>(null);
@@ -974,6 +991,18 @@ const StockScreeningPage: React.FC = () => {
   const copy = SCREENING_TEXT[language];
   const qcopy = SCREENING_QUANT_TEXT[language];
   const selectedStrategy = useMemo(() => strategies.find((item) => item.id === strategy), [strategies, strategy]);
+  const strategyMaxOutput = selectedStrategy?.maxOutput ?? null;
+  const strategyDefaultMaxResults = strategyMaxOutput ?? FALLBACK_MAX_RESULTS;
+  const maxResults = maxResultsOverride ?? strategyDefaultMaxResults;
+  // Any strategy switch (form, market change, history restore, catalog fallback)
+  // drops the manual override so the new strategy's yaml max_output applies.
+  const previousStrategyRef = useRef(strategy);
+  useEffect(() => {
+    if (previousStrategyRef.current !== strategy) {
+      previousStrategyRef.current = strategy;
+      setMaxResultsOverride(null);
+    }
+  }, [strategy]);
   const selectedStrategyTitle = selectedStrategy?.name || selectedStrategy?.title || copy.customStrategy;
   const selectedStrategyTag = formatStrategyCategory(language,
     selectedStrategy?.category || selectedStrategy?.tag || selectedStrategy?.tags?.[0],
@@ -1116,7 +1145,7 @@ const StockScreeningPage: React.FC = () => {
           runId,
           market: detail.market || market,
           strategy: detail.strategy || strategy,
-          maxResults,
+          maxResultsOverride,
         });
         // 同步历史 run 的策略与市场上下文，确保结果区文案和后续深度分析
         // 使用该历史 run 对应的 strategy/market，而不是当前表单的选择
@@ -1142,7 +1171,7 @@ const StockScreeningPage: React.FC = () => {
         setLoading(false);
       }
     }
-  }, [setError, setHistoryError, setTaskMessage, applyScreenResult, market, maxResults, strategy]);
+  }, [setError, setHistoryError, setTaskMessage, applyScreenResult, market, maxResultsOverride, strategy]);
 
   const clearScreeningResults = useCallback(() => {
     setCandidates([]);
@@ -1474,7 +1503,7 @@ const StockScreeningPage: React.FC = () => {
               runId: completedRunId,
               market,
               strategy,
-              maxResults,
+              maxResultsOverride,
             });
           }
         } else {
@@ -1537,7 +1566,7 @@ const StockScreeningPage: React.FC = () => {
         window.clearTimeout(timer);
       }
     };
-  }, [activeTaskId, applyScreenResult, clearScreeningResults, restoreResolved, market, strategy, maxResults, screenMeta?.runId, setError, setTaskMessage]);
+  }, [activeTaskId, applyScreenResult, clearScreeningResults, restoreResolved, market, strategy, maxResultsOverride, screenMeta?.runId, setError, setTaskMessage]);
 
   const handleEnable = async () => {
     setEnabling(true);
@@ -1581,11 +1610,12 @@ const StockScreeningPage: React.FC = () => {
     });
   };
 
-  const handleMaxResultsChange = (nextMaxResults: number) => {
-    if (nextMaxResults !== maxResults) {
+  const handleMaxResultsChange = (rawValue: string) => {
+    const nextOverride = normalizeMaxResultsOverride(rawValue);
+    if ((nextOverride ?? strategyDefaultMaxResults) !== maxResults) {
       clearScreeningResults();
     }
-    setMaxResults(nextMaxResults);
+    setMaxResultsOverride(nextOverride);
   };
 
   const handleSubmit = async () => {
@@ -1600,12 +1630,17 @@ const StockScreeningPage: React.FC = () => {
     setTaskProgress(0);
     setTaskMessage((language) => SCREENING_TEXT[language].submitting);
     try {
-      const task = await screeningApi.startScreen({ market, strategy, maxResults });
+      // Without a manual override the backend applies the strategy yaml max_output.
+      const task = await screeningApi.startScreen({
+        market,
+        strategy,
+        maxResults: maxResultsOverride ?? undefined,
+      });
       persistScreenTask({
         taskId: task.taskId,
         market,
         strategy,
-        maxResults,
+        maxResultsOverride,
       });
       setActiveTaskId(task.taskId);
       setTaskProgress(0);
@@ -2016,8 +2051,15 @@ const StockScreeningPage: React.FC = () => {
               max={100}
               value={maxResults}
               disabled={loading}
-              onChange={(event) => handleMaxResultsChange(Number(event.target.value))}
+              onChange={(event) => handleMaxResultsChange(event.target.value)}
             />
+            {strategyMaxOutput !== null ? (
+              <span className="block text-[11px] font-normal text-muted-text" data-testid="screening-max-results-hint">
+                {maxResults !== strategyMaxOutput
+                  ? formatUiText(copy.resultLimitOverridden, { count: strategyMaxOutput })
+                  : formatUiText(copy.resultLimitStrategyDefault, { count: strategyMaxOutput })}
+              </span>
+            ) : null}
           </label>
 
           <Button

@@ -44,6 +44,8 @@ SUPPORTED_OUTCOME_HORIZONS = {
     "3d": 3,
     "5d": 5,
     "10d": 10,
+    # Intraday signals are verified against the next session's close.
+    "intraday": 1,
 }
 DEFAULT_STATS_STATUSES = ("active", "expired", "invalidated", "closed")
 OUTCOME_VALUES = frozenset({"hit", "miss", "neutral"})
@@ -309,7 +311,12 @@ class DecisionSignalOutcomeService:
 
     @staticmethod
     def _should_recompute_outcome(row: DecisionSignalOutcomeRecord) -> bool:
-        return row.eval_status == "unable" and row.unable_reason in RETRYABLE_UNABLE_REASONS
+        if row.eval_status != "unable":
+            return False
+        if row.unable_reason in RETRYABLE_UNABLE_REASONS:
+            return True
+        # Rows written before a horizon became supported (e.g. intraday) get re-evaluated.
+        return row.unable_reason == "unsupported_horizon" and row.horizon in SUPPORTED_OUTCOME_HORIZONS
 
     def list_outcomes(
         self,
@@ -833,7 +840,7 @@ class DecisionSignalOutcomeService:
         horizon = str(signal.horizon or "").strip()
         if horizon:
             return [horizon]
-        return list(SUPPORTED_OUTCOME_HORIZONS.keys())
+        return [h for h in SUPPORTED_OUTCOME_HORIZONS if h != "intraday"]
 
     def _require_existing_signal(self, signal_id: int) -> DecisionSignalRecord:
         signal_id_norm = self._optional_positive_int(signal_id, "signal_id")

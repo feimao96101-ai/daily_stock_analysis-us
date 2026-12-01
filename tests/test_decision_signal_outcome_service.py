@@ -496,7 +496,7 @@ def test_not_up_uses_defensive_direction_not_down_direction(isolated_db) -> None
 
 def test_unable_reasons_are_persisted_for_non_directional_and_unsupported_horizon(isolated_db) -> None:
     watch_id = _add_signal(isolated_db, action="watch", horizon="3d")
-    intraday_buy_id = _add_signal(isolated_db, code="000001", action="buy", horizon="intraday")
+    intraday_buy_id = _add_signal(isolated_db, code="000001", action="buy", horizon="swing")
     _seed_bars(isolated_db, code="600519", closes=[103, 104, 105])
     _seed_bars(isolated_db, code="000001", closes=[103, 104, 105])
     service = DecisionSignalOutcomeService(db_manager=isolated_db)
@@ -809,3 +809,37 @@ def test_refresh_pending_outcomes_fetches_missing_bars_once_per_code(isolated_db
     assert calls == ["600519"]
     assert outcomes[first]["eval_status"] == "completed"
     assert outcomes[second]["outcome"] == "hit"
+
+
+def test_intraday_signal_is_verified_against_next_close(isolated_db) -> None:
+    signal_id = _add_signal(isolated_db, code="000001", action="buy", horizon="intraday")
+    _seed_bars(isolated_db, code="000001", closes=[103.0, 90.0])
+    service = DecisionSignalOutcomeService(db_manager=isolated_db)
+
+    item = service.run_outcomes(signal_id=signal_id)["items"][0]
+
+    assert item["eval_status"] == "completed"
+    assert item["eval_window_days"] == 1
+    assert item["end_close"] == 103.0
+    assert item["outcome"] == "hit"
+
+
+def test_legacy_unsupported_intraday_outcome_is_recomputed(isolated_db) -> None:
+    signal_id = _add_signal(isolated_db, code="000001", action="buy", horizon="intraday")
+    _seed_bars(isolated_db, code="000001", closes=[103.0])
+    with isolated_db.session_scope() as session:
+        session.add(DecisionSignalOutcomeRecord(
+            signal_id=signal_id,
+            horizon="intraday",
+            engine_version="decision-signal-v1",
+            eval_status="unable",
+            unable_reason="unsupported_horizon",
+            action="buy",
+            market="cn",
+        ))
+    service = DecisionSignalOutcomeService(db_manager=isolated_db)
+
+    result = service.run_outcomes(limit=10)
+
+    assert result["updated"] == 1
+    assert result["items"][0]["outcome"] == "hit"

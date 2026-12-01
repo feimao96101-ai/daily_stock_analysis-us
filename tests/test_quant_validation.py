@@ -12,13 +12,26 @@ from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
 from api.v1.endpoints.quant import router as quant_router
+from src.quant.cross_check import (
+    run_crosscheck_verification,
+    run_nautilus_event_driven_verification,
+    run_quantdinger_secondary_backtest,
+)
+from src.quant.pit import (
+    PointInTimePanelLoader,
+    PointInTimeUniverse,
+    check_no_lookahead,
+)
 from src.quant.validation import (
     VALIDATION_METHODOLOGY,
     block_bootstrap_ci,
+    build_alphalens_tearsheet,
     dsr,
+    evaluate_evidence_boundary,
     evaluate_factor_alphalens,
     evaluate_validation_gate,
     expected_max_sharpe,
+    min_track_record_length,
     monte_carlo_test,
     pbo,
     psr,
@@ -257,3 +270,223 @@ class TestQuantValidationEndpoints:
         fac_data = resp_fac.json()
         assert fac_data["gate"]["passed"] is True
         assert fac_data["factor_report"]["rank_ic_mean"] > 0.1
+
+    def test_tearsheet_and_crosscheck_endpoints(self):
+        client = self._client()
+        rng = np.random.default_rng(88)
+        dates = pd.bdate_range("2025-01-02", periods=35)
+        tickers = [f"S{i:02d}" for i in range(14)]
+        rets = rng.normal(0.0005, 0.012, size=(len(dates), len(tickers)))
+        prices_arr = 100.0 * np.cumprod(1.0 + rets, axis=0)
+        # 构造与次日收益正相关的因子（模拟有 alpha 信号）
+        factor_arr = np.zeros_like(prices_arr)
+        factor_arr[:-1] = rets[1:] * 50.0 + rng.normal(0.0, 0.3, size=(len(dates) - 1, len(tickers)))
+
+        factor_values = {
+            dt.strftime("%Y-%m-%d"): {t: float(v) for t, v in zip(tickers, row)}
+            for dt, row in zip(dates, factor_arr)
+        }
+        prices_payload = {
+            dt.strftime("%Y-%m-%d"): {t: float(v) for t, v in zip(tickers, row)}
+            for dt, row in zip(dates, prices_arr)
+        }
+        resp_ts = client.post(
+            "/api/v1/quant/validation/tearsheet",
+            json={
+                "factor_values": factor_values,
+                "prices": prices_payload,
+                "periods": [1, 5],
+                "n_quantiles": 5,
+                "min_cross_section": 10,
+            },
+        )
+        assert resp_ts.status_code == 200
+        ts = resp_ts.json()["tearsheet"]
+        assert ts["periods_evaluated"] == [1, 5]
+        assert len(ts["ic_decay"]) == 2
+        assert len(ts["cumulative_quantile_curves"]["dates"]) >= 10
+
+        # Crosscheck endpoint
+        n_bars = 40
+        bar_dates = pd.bdate_range("2025-03-03", periods=n_bars)
+        close_seq = 100.0 * np.cumprod(1.0 + rng.normal(0.002, 0.01, size=n_bars))
+        bars_payload = []
+        for dt, c in zip(bar_dates, close_seq):
+            bars_payload.append(
+                {
+                    "date": dt.strftime("%Y-%m-%d"),
+                    "open": float(c * 0.998),
+                    "high": float(c * 1.01),
+                    "low": float(c * 0.99),
+                    "close": float(c),
+                }
+            )
+        signals = [1 if i % 6 < 4 else 0 for i in range(n_bars)]
+
+        resp_cc = client.post(
+            "/api/v1/quant/validation/crosscheck",
+            json={"bars": bars_payload, "signals": signals, "fee_bps": 10.0, "slippage_bps": 5.0},
+        )
+        assert resp_cc.status_code == 200
+        cc_body = resp_cc.json()
+        assert cc_body["crosscheck"]["passed"] is True
+        assert cc_body["gate"]["passed"] is True
+
+
+class TestQlibPITAndNoLookahead:
+    def test_pit_universe_and_dirty_date_cleaning(self):
+        # AAPL 全程在池；DELISTED 于 2025-01-10 退市；NEWCO 于 2025-01-15 入池
+        membership = pd.DataFrame(
+            [
+                {"ticker": "AAPL", "start_date": "2024-01-01", "end_date": None},
+                {"ticker": "DELISTED", "start_date": "2024-01-01", "end_date": "2025-01-10"},
+                {"ticker": "NEWCO", "start_date": "2025-01-15", "end_date": None},
+            ]
+        )
+        pit = PointInTimeUniverse.from_dataframe(membership)
+        assert pit.members_as_of("2025-01-08") == {"AAPL", "DELISTED"}
+        assert pit.members_as_of("2025-01-12") == {"AAPL"}
+        assert pit.members_as_of("2025-01-20") == {"AAPL", "NEWCO"}
+
+        # 快照模式等价构造
+        pit_snap = PointInTimeUniverse.from_snapshot_dict(
+            {
+                "2025-01-01": ["AAPL", "DELISTED"],
+                "2025-01-11": ["AAPL"],
+                "2025-01-15": ["AAPL", "NEWCO"],
+            }
+        )
+        assert pit_snap.members_as_of("2025-01-08") == {"AAPL", "DELISTED"}
+        assert pit_snap.members_as_of("2025-01-12") == {"AAPL"}
+        assert pit_snap.members_as_of("2025-01-20") == {"AAPL", "NEWCO"}
+
+        # 构造含全 NaN 脏交易日（模拟 2026-11-30）的面板
+        dates = pd.to_datetime(["2025-01-08", "2025-01-12", "2025-01-20", "2026-11-30"])
+        panel = pd.DataFrame(
+            {
+                "AAPL": [100.0, 101.0, 102.0, np.nan],
+                "DELISTED": [50.0, 49.0, 48.0, np.nan],
+                "NEWCO": [20.0, 21.0, 22.0, np.nan],
+            },
+            index=dates,
+        )
+        loader = PointInTimePanelLoader(panel, universe=pit, drop_all_nan_dates=True)
+        assert loader.dropped_dirty_dates == ["2026-11-30"]
+
+        # 严格按 as_of_date=2025-01-12 加载：绝不包含 2025-01-20；NEWCO 必须为 NaN；2025-01-12 DELISTED 为 NaN
+        sliced = loader.load_as_of("2025-01-12")
+        assert list(sliced.index) == [pd.Timestamp("2025-01-08"), pd.Timestamp("2025-01-12")]
+        assert pd.isna(sliced.loc["2025-01-08", "NEWCO"])
+        assert pd.notna(sliced.loc["2025-01-08", "DELISTED"])
+        assert pd.isna(sliced.loc["2025-01-12", "DELISTED"])
+
+    def test_no_lookahead_perturbation_passes_causal_and_catches_leaky(self):
+        rng = np.random.default_rng(33)
+        dates = pd.bdate_range("2025-01-02", periods=40)
+        prices = pd.DataFrame(
+            100.0 * np.cumprod(1.0 + rng.normal(0.001, 0.015, size=(40, 5)), axis=0),
+            index=dates,
+            columns=[f"A{i}" for i in range(5)],
+        )
+
+        # 严格因果：5 日历史动量 -> 通过
+        causal_res = check_no_lookahead(lambda df: df.pct_change(5), prices, cutoff_index=25)
+        assert causal_res["passed"] is True
+        assert causal_res["mismatched_cells"] == 0
+
+        # 未来函数：使用了 shift(-1) -> 必须被拦截
+        leaky_res = check_no_lookahead(lambda df: df.shift(-1) / df - 1.0, prices, cutoff_index=25)
+        assert leaky_res["passed"] is False
+        assert leaky_res["mismatched_cells"] > 0
+
+        gate_leaky = evaluate_validation_gate(no_lookahead_report=leaky_res)
+        assert gate_leaky["passed"] is False
+
+
+class TestAlphalensTearsheetAndEvidenceBoundary:
+    def test_evidence_boundary_mintrl(self):
+        strong = _make_positive_alpha_returns(320, seed=5)
+        noise = _make_noise_returns(320, seed=6)
+
+        eb_good = evaluate_evidence_boundary(strong, min_effective_samples=30)
+        assert eb_good["passed"] is True
+        assert eb_good["mintrl_satisfied"] is True
+        assert eb_good["min_trl_periods"] < 320
+
+        eb_bad = evaluate_evidence_boundary(noise, min_effective_samples=30)
+        assert eb_bad["mintrl_satisfied"] is False
+        assert eb_bad["passed"] is False
+        assert math.isinf(min_track_record_length(-np.abs(strong)))
+
+    def test_alphalens_tearsheet_multi_period(self):
+        rng = np.random.default_rng(44)
+        dates = pd.bdate_range("2025-01-02", periods=60)
+        tickers = [f"T{i:02d}" for i in range(20)]
+        rets = rng.normal(0.0005, 0.012, size=(len(dates), len(tickers)))
+        prices = pd.DataFrame(100.0 * np.cumprod(1.0 + rets, axis=0), index=dates, columns=tickers)
+        factor = pd.DataFrame(
+            np.vstack([rets[1:] * 40.0, np.zeros((1, len(tickers)))]) + rng.normal(0.0, 0.2, size=(len(dates), len(tickers))),
+            index=dates,
+            columns=tickers,
+        )
+        ts = build_alphalens_tearsheet(factor, prices, periods=(1, 5, 10), n_quantiles=5, min_cross_section=10)
+        assert ts["periods_evaluated"] == [1, 5, 10]
+        assert ts["best_period_label"] == "1D"
+        assert ts["period_reports"]["1D"]["rank_ic_mean"] > 0.3
+        assert len(ts["cumulative_quantile_curves"]["long_short"]) >= 40
+
+
+class TestQuantDingerAndNautilusCrosscheck:
+    def _sample_bars(self, n: int = 50, seed: int = 99) -> pd.DataFrame:
+        rng = np.random.default_rng(seed)
+        dates = pd.bdate_range("2025-01-02", periods=n)
+        closes = 100.0 * np.cumprod(1.0 + rng.normal(0.0015, 0.012, size=n))
+        opens = closes * (1.0 + rng.normal(0.0, 0.002, size=n))
+        highs = np.maximum(opens, closes) * 1.01
+        lows = np.minimum(opens, closes) * 0.99
+        return pd.DataFrame({"open": opens, "high": highs, "low": lows, "close": closes}, index=dates)
+
+    def test_secondary_and_nautilus_alignment_and_screening_divergence(self):
+        bars = self._sample_bars(60, seed=99)
+        signals = [1 if (i % 10) < 6 else 0 for i in range(60)]
+
+        cc_ok = run_crosscheck_verification(bars, signals, fee_bps=10.0, slippage_bps=5.0)
+        assert cc_ok["passed"] is True
+        assert cc_ok["secondary_vs_nautilus"]["total_return_diff"] < 0.02
+
+        # 若 VectorBT 初筛报了严重虚高的收益（例如存在前视导致 +50% 偏差），必须被复核拦截
+        cc_div = run_crosscheck_verification(
+            bars,
+            signals,
+            screening_metrics={"total_return": cc_ok["nautilus_event_driven"]["metrics"]["total_return"] + 0.40},
+        )
+        assert cc_div["passed"] is False
+        assert cc_div["verdict"] == "crosscheck_diverged"
+
+    def test_nautilus_t_plus_1_open_and_conservative_stop_loss(self):
+        dates = pd.bdate_range("2025-01-02", periods=6)
+        bars = pd.DataFrame(
+            {
+                "open": [100.0, 100.0, 100.0, 100.0, 100.0, 100.0],
+                "high": [101.0, 101.0, 115.0, 101.0, 101.0, 101.0],
+                "low": [99.0, 99.0, 88.0, 99.0, 99.0, 99.0],
+                "close": [100.0, 100.0, 105.0, 100.0, 100.0, 100.0],
+            },
+            index=dates,
+        )
+        # Day 0 收盘给买入信号 -> 应在 Day 1 开盘成交；Day 2 盘中同时触及 -5% 止损和 +10% 止盈 -> 保守优先止损
+        signals = [1, 1, 1, 0, 0, 0]
+        res = run_nautilus_event_driven_verification(
+            bars,
+            signals,
+            fee_bps=0.0,
+            slippage_bps=0.0,
+            stop_loss_pct=0.05,
+            take_profit_pct=0.10,
+        )
+        assert res["fills"][0]["bar_index"] == 1
+        assert res["fills"][0]["side"] == "BUY"
+        assert res["fills"][1]["bar_index"] == 2
+        assert res["fills"][1]["reason"] == "stop_loss"
+        assert math.isclose(res["fills"][1]["fill_price"], 95.0, rel_tol=1e-6)
+

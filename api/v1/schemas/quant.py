@@ -69,6 +69,7 @@ class QuantModelResponse(BaseModel):
 class QuantValidationMethodologyResponse(BaseModel):
     version: str
     phase: str
+    aligned_with: Optional[str] = None
     one_day_validation_default_view: str
     one_day_validation_note: str
     vectorbt_policy: Dict[str, Any]
@@ -104,6 +105,7 @@ class QuantReturnValidationResponse(BaseModel):
     dsr: Optional[float] = None
     n_trials: int
     pbo: Optional[Dict[str, Any]] = None
+    evidence_boundary: Optional[Dict[str, Any]] = None
     walk_forward: Optional[Dict[str, Any]] = None
     monte_carlo: Optional[Dict[str, Any]] = None
     block_bootstrap: Optional[Dict[str, Any]] = None
@@ -127,4 +129,53 @@ class QuantFactorValidationRequest(BaseModel):
 
 class QuantFactorValidationResponse(BaseModel):
     factor_report: Dict[str, Any]
+    gate: Dict[str, Any]
+
+
+class QuantTearsheetRequest(BaseModel):
+    factor_values: Dict[str, Dict[str, Optional[float]]] = Field(
+        ...,
+        description="日期 -> {股票代码: 因子值} 映射（t 日可得值）",
+    )
+    prices: Dict[str, Dict[str, Optional[float]]] = Field(
+        ...,
+        description="日期 -> {股票代码: 复权收盘价} 映射",
+    )
+    periods: List[int] = Field(default_factory=lambda: [1, 5, 10, 20], description="多持有期（交易日）")
+    n_quantiles: int = Field(5, ge=2, le=10)
+    min_cross_section: int = Field(10, ge=3)
+
+
+class QuantTearsheetResponse(BaseModel):
+    tearsheet: Dict[str, Any]
+
+
+class QuantBarItem(BaseModel):
+    date: str
+    open: float
+    high: float
+    low: float
+    close: float
+
+
+class QuantCrosscheckRequest(BaseModel):
+    bars: List[QuantBarItem] = Field(..., min_length=5, description="按时间排序的 OHLC K 线序列")
+    signals: List[int] = Field(..., min_length=5, description="与 bars 等长的收盘目标仓位信号（1=多，0=空）")
+    screening_metrics: Optional[Dict[str, float]] = Field(
+        None,
+        description="可选：VectorBT 等初筛引擎给出的 total_return / sharpe_ann，用于三方偏差校验",
+    )
+    initial_cash: float = Field(100_000.0, gt=0.0)
+    position_weight: float = Field(1.0, gt=0.0, le=1.0)
+    fee_bps: float = Field(10.0, ge=0.0)
+    slippage_bps: float = Field(5.0, ge=0.0)
+    stop_loss_pct: Optional[float] = Field(None, gt=0.0)
+    take_profit_pct: Optional[float] = Field(None, gt=0.0)
+    max_total_return_diff: float = Field(0.05, gt=0.0)
+    max_sharpe_diff: float = Field(0.35, gt=0.0)
+    periods_per_year: int = Field(252, ge=1)
+
+
+class QuantCrosscheckResponse(BaseModel):
+    crosscheck: Dict[str, Any]
     gate: Dict[str, Any]

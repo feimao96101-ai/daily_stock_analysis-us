@@ -15,6 +15,8 @@ from fastapi import APIRouter, HTTPException, Query
 import pandas as pd
 
 from api.v1.schemas.quant import (
+    QuantCrosscheckRequest,
+    QuantCrosscheckResponse,
     QuantFactorValidationRequest,
     QuantFactorValidationResponse,
     QuantModelResponse,
@@ -22,10 +24,14 @@ from api.v1.schemas.quant import (
     QuantPanelResponse,
     QuantReturnValidationRequest,
     QuantReturnValidationResponse,
+    QuantTearsheetRequest,
+    QuantTearsheetResponse,
     QuantValidationMethodologyResponse,
 )
+from src.quant.cross_check import run_crosscheck_verification
 from src.quant.validation import (
     VALIDATION_METHODOLOGY,
+    build_alphalens_tearsheet,
     evaluate_factor_alphalens,
     evaluate_validation_gate,
     run_return_series_validation,
@@ -207,3 +213,69 @@ def run_factor_validation(req: QuantFactorValidationRequest) -> QuantFactorValid
             detail={"error": "invalid_factor_validation_input", "message": str(exc)},
         ) from exc
     return QuantFactorValidationResponse(factor_report=report, gate=gate)
+
+
+@router.post(
+    "/validation/tearsheet",
+    response_model=QuantTearsheetResponse,
+    summary="生成 Alphalens 多持有期因子 Tearsheet",
+    description="按多个持有期（默认 1/5/10/20 日）自动计算严格滞后远期收益、IC 衰减表与分层累计净值曲线",
+)
+def run_factor_tearsheet(req: QuantTearsheetRequest) -> QuantTearsheetResponse:
+    try:
+        factor_df = pd.DataFrame.from_dict(req.factor_values, orient="index")
+        prices_df = pd.DataFrame.from_dict(req.prices, orient="index")
+        tearsheet = build_alphalens_tearsheet(
+            factor_df,
+            prices_df,
+            periods=req.periods,
+            n_quantiles=req.n_quantiles,
+            min_cross_section=req.min_cross_section,
+        )
+    except ValueError as exc:
+        raise HTTPException(
+            status_code=400,
+            detail={"error": "invalid_tearsheet_input", "message": str(exc)},
+        ) from exc
+    return QuantTearsheetResponse(tearsheet=tearsheet)
+
+
+@router.post(
+    "/validation/crosscheck",
+    response_model=QuantCrosscheckResponse,
+    summary="QuantDinger 二道关 + Nautilus 事件驱动复核",
+    description="对同一组 OHLC 与收盘信号并行运行独立资金池二道关与事件驱动逐 Bar 复核（t 收盘信号 -> t+1 开盘撮合），并可选与 VectorBT 初筛指标做偏差校验",
+)
+def run_crosscheck(req: QuantCrosscheckRequest) -> QuantCrosscheckResponse:
+    try:
+        bars_df = pd.DataFrame(
+            [
+                {"open": b.open, "high": b.high, "low": b.low, "close": b.close}
+                for b in req.bars
+            ],
+            index=[b.date for b in req.bars],
+        )
+        cc = run_crosscheck_verification(
+            bars_df,
+            req.signals,
+            screening_metrics=req.screening_metrics,
+            initial_cash=req.initial_cash,
+            position_weight=req.position_weight,
+            fee_bps=req.fee_bps,
+            slippage_bps=req.slippage_bps,
+            stop_loss_pct=req.stop_loss_pct,
+            take_profit_pct=req.take_profit_pct,
+            max_total_return_diff=req.max_total_return_diff,
+            max_sharpe_diff=req.max_sharpe_diff,
+            periods_per_year=req.periods_per_year,
+        )
+        gate = evaluate_validation_gate(
+            engine="crosscheck_v1",
+            crosscheck_report=cc,
+        )
+    except ValueError as exc:
+        raise HTTPException(
+            status_code=400,
+            detail={"error": "invalid_crosscheck_input", "message": str(exc)},
+        ) from exc
+    return QuantCrosscheckResponse(crosscheck=cc, gate=gate)

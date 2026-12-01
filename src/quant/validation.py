@@ -34,8 +34,9 @@ EULER_GAMMA = 0.5772156649015329
 # ---------------------------------------------------------------------------
 
 VALIDATION_METHODOLOGY: Dict[str, Any] = {
-    "version": "1.0.0",
+    "version": "1.1.0",
     "phase": "phase_1_validation_methodology",
+    "aligned_with": "26 项借鉴 vs 我们现有：逐项比对（第 1 期：验证方法）",
     "one_day_validation_default_view": "position_only",
     "one_day_validation_note": (
         "1 日验证默认采用「仅持仓」口径（只统计实际开仓信号），"
@@ -45,13 +46,32 @@ VALIDATION_METHODOLOGY: Dict[str, Any] = {
         "engine": "vectorbt",
         "role": "screening_only",
         "can_pass_validation_gate_alone": False,
-        "note": "VectorBT 仅用于快速初筛与参数扫描，不得单独作为策略/因子放行门禁。",
+        "note": "VectorBT 保留用于快速初筛，进入模拟盘前必须通过 Walk-Forward + 统计门禁 + QuantDinger 二道关 + Nautilus 事件驱动复核。",
     },
     "required_gates": [
         {
+            "id": "alphalens_tearsheet",
+            "name": "Alphalens 因子验证与多期 Tearsheet",
+            "source": "Alphalens",
+            "default_thresholds": {
+                "min_abs_rank_ic": 0.02,
+                "min_abs_tstat": 2.0,
+                "min_abs_monotonicity": 0.6,
+            },
+        },
+        {
+            "id": "qlib_pit_and_no_lookahead",
+            "name": "Qlib Point-in-Time 时点成分股与防前视检验",
+            "source": "Qlib / Vibe-Trading",
+            "default_thresholds": {
+                "require_pit_universe": True,
+                "require_zero_lookahead_diff": True,
+            },
+        },
+        {
             "id": "walk_forward",
             "name": "Walk-Forward 样本外滚窗验证",
-            "source": "ML for Trading / 通用机构标准",
+            "source": "Vibe-Trading / ML for Trading",
             "default_thresholds": {
                 "min_folds": 2,
                 "min_oos_sharpe": 0.0,
@@ -79,22 +99,31 @@ VALIDATION_METHODOLOGY: Dict[str, Any] = {
             },
         },
         {
-            "id": "deflated_sharpe",
-            "name": "PSR / DSR / PBO 过拟合检验",
+            "id": "deflated_sharpe_and_evidence_boundary",
+            "name": "PSR / DSR / PBO 与 MinTRL 证据边界检验",
             "source": "ML for Trading (Bailey & López de Prado)",
             "default_thresholds": {
                 "min_dsr": 0.95,
                 "max_pbo": 0.50,
+                "min_effective_samples": 30,
             },
         },
         {
-            "id": "alphalens_factor",
-            "name": "Alphalens 风格因子截面验证",
-            "source": "Alphalens",
+            "id": "quantdinger_secondary_crosscheck",
+            "name": "QuantDinger 风格第二回测台对照校验",
+            "source": "QuantDinger",
             "default_thresholds": {
-                "min_abs_rank_ic": 0.02,
-                "min_abs_tstat": 2.0,
-                "min_abs_monotonicity": 0.6,
+                "max_total_return_diff": 0.05,
+                "max_sharpe_diff": 0.35,
+            },
+        },
+        {
+            "id": "nautilus_event_driven_verification",
+            "name": "Nautilus 风格事件驱动撮合复核",
+            "source": "NautilusTrader",
+            "default_thresholds": {
+                "execution_timing": "t+1_open_with_intraday_sl_tp",
+                "max_total_return_diff_vs_secondary": 0.05,
             },
         },
     ],
@@ -243,6 +272,63 @@ def pbo(
     if counted == 0:
         raise ValueError("没有可用的 CSCV 组合（候选策略方差可能为 0）")
     return float(overfit / counted), counted
+
+
+def min_track_record_length(
+    returns: Sequence[float],
+    *,
+    benchmark_sr: float = 0.0,
+    confidence: float = 0.95,
+) -> float:
+    """最小回测长度 MinTRL（Bailey & López de Prado 2012）。
+
+    返回在给定置信度下证明真实夏普 > benchmark_sr 所需的最少观测期数。
+    若观测夏普 <= benchmark_sr，返回 float('inf')（任意长度均无法证真）。
+    """
+    if not (0.5 < confidence < 1.0):
+        raise ValueError("confidence 必须在 (0.5, 1.0) 之间")
+    r = _as_clean_returns(returns)
+    sr = sharpe(r)
+    if sr <= benchmark_sr:
+        return float("inf")
+    skew, kurt = _moments(r)
+    z_alpha = _NORM.inv_cdf(confidence)
+    denom_factor = 1.0 - skew * sr + ((kurt - 1.0) / 4.0) * (sr ** 2)
+    if denom_factor <= 0.0:
+        return float("inf")
+    return float(1.0 + denom_factor * ((z_alpha / (sr - benchmark_sr)) ** 2))
+
+
+def evaluate_evidence_boundary(
+    returns: Sequence[float],
+    *,
+    benchmark_sr: float = 0.0,
+    confidence: float = 0.95,
+    min_effective_samples: int = 30,
+) -> Dict[str, Any]:
+    """ML for Trading 证据边界检查：样本量、自相关有效独立样本数、MinTRL。"""
+    r = _as_clean_returns(returns)
+    n = int(r.size)
+    if n >= 4 and float(r[:-1].std(ddof=0)) > 0 and float(r[1:].std(ddof=0)) > 0:
+        lag1_ac = float(np.corrcoef(r[:-1], r[1:])[0, 1])
+    else:
+        lag1_ac = 0.0
+    lag1_ac_clamped = max(-0.95, min(0.95, lag1_ac))
+    # 一阶自相关调整有效独立样本数（正自相关会缩小有效样本量，负自相关不放大超过 n）
+    n_eff = float(n * (1.0 - lag1_ac_clamped) / (1.0 + lag1_ac_clamped)) if lag1_ac_clamped > 0 else float(n)
+    mintrl = min_track_record_length(r, benchmark_sr=benchmark_sr, confidence=confidence)
+    mintrl_satisfied = bool(math.isfinite(mintrl) and n >= mintrl)
+    sample_satisfied = bool(n_eff >= min_effective_samples)
+    return {
+        "samples": n,
+        "lag1_autocorr": lag1_ac,
+        "effective_independent_samples": n_eff,
+        "min_effective_samples_required": int(min_effective_samples),
+        "min_trl_periods": None if not math.isfinite(mintrl) else float(mintrl),
+        "mintrl_satisfied": mintrl_satisfied,
+        "sample_size_satisfied": sample_satisfied,
+        "passed": bool(mintrl_satisfied and sample_satisfied),
+    }
 
 
 # ---------------------------------------------------------------------------
@@ -666,6 +752,114 @@ def evaluate_factor_alphalens(
     }
 
 
+def build_alphalens_tearsheet(
+    factor_df: pd.DataFrame,
+    prices_df: pd.DataFrame,
+    *,
+    periods: Sequence[int] = (1, 5, 10, 20),
+    n_quantiles: int = 5,
+    min_cross_section: int = 10,
+) -> Dict[str, Any]:
+    """构建 Alphalens 风格多持有期 Tearsheet（IC 衰减 + 分组累计净值 + 换手率摘要）。
+
+    严格防前视：对每个持有期 p，t 日因子值匹配的是 prices[t+p] / prices[t] - 1。
+    """
+    valid_periods = sorted({int(p) for p in periods if int(p) >= 1})
+    if not valid_periods:
+        raise ValueError("periods 至少需要包含一个正整数持有期")
+
+    prices = prices_df.sort_index()
+    factors = factor_df.sort_index()
+    ic_decay: List[Dict[str, Any]] = []
+    period_reports: Dict[str, Dict[str, Any]] = {}
+
+    for p in valid_periods:
+        fwd = prices.shift(-p) / prices - 1.0
+        try:
+            rep = evaluate_factor_alphalens(
+                factors,
+                fwd,
+                n_quantiles=n_quantiles,
+                min_cross_section=min_cross_section,
+            )
+        except ValueError:
+            continue
+        key = f"{p}D"
+        period_reports[key] = rep
+        ic_decay.append(
+            {
+                "period_days": p,
+                "label": key,
+                "n_periods": rep["n_periods"],
+                "pearson_ic_mean": rep["pearson_ic_mean"],
+                "rank_ic_mean": rep["rank_ic_mean"],
+                "rank_icir": rep["rank_icir"],
+                "rank_ic_nw_tstat": rep["rank_ic_nw_tstat"],
+                "top_minus_bottom_mean": rep["top_minus_bottom_mean"],
+                "quantile_monotonicity": rep["quantile_monotonicity"],
+                "top_quantile_turnover_mean": rep["top_quantile_turnover_mean"],
+            }
+        )
+
+    if not ic_decay:
+        raise ValueError("所有持有期的有效对齐数据均不足，无法生成 Alphalens Tearsheet")
+
+    # 用最短有效持有期生成各分位累计收益曲线（1 期复利，避免多期重叠虚增）
+    base_p = ic_decay[0]["period_days"]
+    fwd_base = prices.shift(-base_p) / prices - 1.0
+    common_dates = factors.index.intersection(fwd_base.index)
+    common_cols = factors.columns.intersection(fwd_base.columns)
+    f_al = factors.loc[common_dates, common_cols].sort_index()
+    r_al = fwd_base.loc[common_dates, common_cols].sort_index()
+
+    curve_dates: List[str] = []
+    q_cum: Dict[str, List[float]] = {f"Q{q}": [] for q in range(1, n_quantiles + 1)}
+    q_nav: Dict[int, float] = {q: 1.0 for q in range(1, n_quantiles + 1)}
+    ls_cum: List[float] = []
+    ls_nav = 1.0
+
+    for dt in f_al.index:
+        f_row = f_al.loc[dt]
+        r_row = r_al.loc[dt]
+        valid = f_row.notna() & r_row.notna() & np.isfinite(f_row) & np.isfinite(r_row)
+        if int(valid.sum()) < min_cross_section:
+            continue
+        tickers = f_row.index[valid]
+        ranks = pd.Series(f_row[valid].to_numpy(dtype=float), index=tickers).rank(method="first")
+        try:
+            buckets = pd.qcut(ranks, q=n_quantiles, labels=range(1, n_quantiles + 1))
+        except ValueError:
+            continue
+        ret_s = pd.Series(r_row[valid].to_numpy(dtype=float), index=tickers)
+        q_step: Dict[int, float] = {}
+        for q in range(1, n_quantiles + 1):
+            members = buckets[buckets == q].index
+            step_r = float(ret_s.loc[members].mean()) if len(members) > 0 else 0.0
+            q_step[q] = step_r
+            q_nav[q] *= 1.0 + step_r
+            q_cum[f"Q{q}"].append(round(q_nav[q] - 1.0, 6))
+        ls_step = q_step[n_quantiles] - q_step[1]
+        ls_nav *= 1.0 + ls_step
+        ls_cum.append(round(ls_nav - 1.0, 6))
+        curve_dates.append(str(dt)[:10])
+
+    # 选 |RankIC| 最高的持有期作为主摘要
+    best_row = max(ic_decay, key=lambda x: abs(x["rank_ic_mean"]))
+    return {
+        "n_quantiles": int(n_quantiles),
+        "periods_evaluated": [row["period_days"] for row in ic_decay],
+        "best_period_label": best_row["label"],
+        "ic_decay": ic_decay,
+        "period_reports": period_reports,
+        "cumulative_quantile_curves": {
+            "base_period_days": base_p,
+            "dates": curve_dates,
+            "quantiles": q_cum,
+            "long_short": ls_cum,
+        },
+    }
+
+
 # ---------------------------------------------------------------------------
 # 6. 统一验证门禁（强制 VectorBT 仅初筛）
 # ---------------------------------------------------------------------------
@@ -687,6 +881,9 @@ def evaluate_validation_gate(
     block_bootstrap: Optional[Dict[str, Any]] = None,
     dsr_value: Optional[float] = None,
     pbo_value: Optional[float] = None,
+    evidence_boundary: Optional[Dict[str, Any]] = None,
+    no_lookahead_report: Optional[Dict[str, Any]] = None,
+    crosscheck_report: Optional[Dict[str, Any]] = None,
     factor_report: Optional[Dict[str, Any]] = None,
     min_oos_sharpe: float = 0.0,
     min_oos_positive_fold_ratio: float = 0.5,
@@ -787,6 +984,52 @@ def evaluate_validation_gate(
             )
         )
 
+    if evidence_boundary is not None:
+        eb_ok = bool(evidence_boundary.get("passed", False))
+        n_eff = float(evidence_boundary.get("effective_independent_samples", 0.0))
+        min_req = float(evidence_boundary.get("min_effective_samples_required", 30))
+        checks.append(
+            GateCheckItem(
+                gate="evidence_boundary_mintrl",
+                passed=eb_ok,
+                detail=(
+                    f"有效独立样本={n_eff:.1f} (门槛>={min_req:.0f}), "
+                    f"MinTRL满足={evidence_boundary.get('mintrl_satisfied')}"
+                ),
+                observed=n_eff,
+                threshold=min_req,
+            )
+        )
+
+    if no_lookahead_report is not None:
+        nl_ok = bool(no_lookahead_report.get("passed", False))
+        checks.append(
+            GateCheckItem(
+                gate="no_lookahead_perturbation",
+                passed=nl_ok,
+                detail=str(no_lookahead_report.get("detail", "")),
+                observed=float(no_lookahead_report.get("mismatched_cells", 0)),
+                threshold=0.0,
+            )
+        )
+
+    if crosscheck_report is not None:
+        cc_ok = bool(crosscheck_report.get("passed", False))
+        diff_info = crosscheck_report.get("secondary_vs_nautilus", {})
+        ret_diff = float(diff_info.get("total_return_diff", 0.0))
+        checks.append(
+            GateCheckItem(
+                gate="quantdinger_and_nautilus_crosscheck",
+                passed=cc_ok,
+                detail=(
+                    f"二道关 vs 事件驱动收益差={ret_diff:.4f}, "
+                    f"结论={crosscheck_report.get('verdict')}"
+                ),
+                observed=ret_diff,
+                threshold=0.05,
+            )
+        )
+
     if factor_report is not None:
         ric = abs(float(factor_report.get("rank_ic_mean", 0.0)))
         tstat = abs(float(factor_report.get("rank_ic_nw_tstat", 0.0)))
@@ -863,6 +1106,7 @@ def run_return_series_validation(
     )
     psr_val = psr(r, benchmark_sr=0.0)
     dsr_val = dsr(r, n_trials=n_trials, var_sr=var_sr)
+    eb = evaluate_evidence_boundary(r, benchmark_sr=0.0)
 
     pbo_result: Optional[Dict[str, Any]] = None
     pbo_val: Optional[float] = None
@@ -877,6 +1121,7 @@ def run_return_series_validation(
         block_bootstrap=bb,
         dsr_value=dsr_val,
         pbo_value=pbo_val,
+        evidence_boundary=eb,
     )
 
     return {
@@ -887,6 +1132,7 @@ def run_return_series_validation(
         "dsr": dsr_val,
         "n_trials": int(n_trials),
         "pbo": pbo_result,
+        "evidence_boundary": eb,
         "walk_forward": wf,
         "monte_carlo": mc,
         "block_bootstrap": bb,

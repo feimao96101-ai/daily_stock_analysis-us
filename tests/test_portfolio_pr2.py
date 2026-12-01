@@ -483,7 +483,7 @@ class PortfolioPr2TestCase(unittest.TestCase):
             self.assertEqual(block[rows_key][1]["market_value_base"], 1)
             self.assertTrue(block["alert"])
 
-    def test_concentration_uses_cny_normalized_exposure(self) -> None:
+    def test_concentration_uses_reporting_currency_normalized_exposure(self) -> None:
         cn_account = self.service.create_account(name="CN", broker="Demo", market="cn", base_currency="CNY")
         us_account = self.service.create_account(name="US", broker="Demo", market="us", base_currency="USD")
         cn_id = cn_account["id"]
@@ -539,7 +539,10 @@ class PortfolioPr2TestCase(unittest.TestCase):
         report = self.risk_service.get_risk_report(as_of=date(2026, 1, 1), cost_method="fifo")
         positions = {item["symbol"]: item for item in report["concentration"]["top_positions"]}
         self.assertIn("AAPL", positions)
-        self.assertAlmostEqual(positions["AAPL"]["market_value_base"], 700.0, places=6)
+        self.assertIn("600519", positions)
+        # Reporting currency is USD: AAPL stays 100, the CNY position converts via the inverse rate.
+        self.assertAlmostEqual(positions["AAPL"]["market_value_base"], 100.0, places=6)
+        self.assertAlmostEqual(positions["600519"]["market_value_base"], 1000.0 / 7.0, places=6)
 
     def test_sector_concentration_uses_unclassified_for_non_cn(self) -> None:
         us_account = self.service.create_account(name="US", broker="Demo", market="us", base_currency="USD")

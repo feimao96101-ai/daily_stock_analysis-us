@@ -251,11 +251,11 @@ class PortfolioApiTestCase(unittest.TestCase):
                 self.assertEqual(response.status_code, 200, response.text)
                 snapshot = response.json()
                 accounts = {item["account_id"]: item for item in snapshot["accounts"]}
-                self.assertEqual(snapshot["currency"], "CNY")
-                self.assertEqual(snapshot["total_market_value"], 770)
+                self.assertEqual(snapshot["currency"], "USD")
+                self.assertAlmostEqual(snapshot["total_market_value"], 110)
                 self.assertEqual(snapshot["fx_stale"], stale)
-                self.assertEqual(accounts[cn_id]["total_market_value_aggregate"], 70)
-                self.assertEqual(accounts[us_id]["total_market_value_aggregate"], 700)
+                self.assertAlmostEqual(accounts[cn_id]["total_market_value_aggregate"], 10)
+                self.assertEqual(accounts[us_id]["total_market_value_aggregate"], 100)
                 self.assertEqual(accounts[us_id]["total_market_value"], 100)
                 self.assertEqual(accounts[us_id]["positions"][0]["market_value_base"], 100)
 
@@ -265,8 +265,8 @@ class PortfolioApiTestCase(unittest.TestCase):
                 )
                 self.assertEqual(response.status_code, 200, response.text)
                 selected = response.json()
-                self.assertEqual(selected["total_market_value"], 700)
-                self.assertEqual(selected["accounts"][0]["total_market_value_aggregate"], 700)
+                self.assertEqual(selected["total_market_value"], 100)
+                self.assertEqual(selected["accounts"][0]["total_market_value_aggregate"], 100)
 
     def test_snapshot_include_realtime_false_skips_realtime_quote(self) -> None:
         today = date.today()

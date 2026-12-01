@@ -64,8 +64,8 @@ const BOARD_TEXT = {
     weight: '占比',
     weightHint: '多币种组合按账户内占比计算',
     action: '操作',
-    add: '加仓',
-    reduce: '减仓',
+    add: '买入',
+    reduce: '卖出',
     close: '清仓',
     analyze: '分析',
     submitting: '提交中',
@@ -115,8 +115,8 @@ const BOARD_TEXT = {
     weight: 'Weight',
     weightHint: 'Mixed-currency portfolios use the weight within each account',
     action: 'Actions',
-    add: 'Add',
-    reduce: 'Reduce',
+    add: 'Buy',
+    reduce: 'Sell',
     close: 'Close',
     analyze: 'Analyze',
     submitting: 'Submitting',
@@ -170,7 +170,14 @@ type HoldingsBoardProps = {
   analyzingKeys: Record<string, boolean>;
   onAnalyze: (row: HoldingBoardRow) => void;
   onQuickTrade: (row: HoldingBoardRow, mode: QuickTradeMode) => void;
-  onJump: (target: HoldingsJumpTarget) => void;
+  /** Ledger accounts jump to the manual entry forms; omit for broker accounts. */
+  onJump?: (target: HoldingsJumpTarget) => void;
+  /** Extra toolbar buttons, e.g. "Place order" for broker accounts. */
+  toolbarExtra?: React.ReactNode;
+  emptyDescription?: string;
+  emptyAction?: React.ReactNode;
+  /** Label for the second summary stat (defaults to realized P/L). */
+  realizedLabel?: string;
 };
 
 export const HoldingsBoard: React.FC<HoldingsBoardProps> = ({
@@ -185,6 +192,10 @@ export const HoldingsBoard: React.FC<HoldingsBoardProps> = ({
   onAnalyze,
   onQuickTrade,
   onJump,
+  toolbarExtra,
+  emptyDescription,
+  emptyAction,
+  realizedLabel,
 }) => {
   const text = BOARD_TEXT[language];
   const [query, setQuery] = useState('');
@@ -207,7 +218,7 @@ export const HoldingsBoard: React.FC<HoldingsBoardProps> = ({
     downloadCsv(csv, `${text.csvFilename}-${date}.csv`);
   };
 
-  const jumpButtons = (
+  const jumpButtons = onJump ? (
     <>
       <button type="button" className="btn-secondary inline-flex items-center gap-1.5 text-xs px-3 py-1.5" onClick={() => onJump('trade')}>
         <PenLine className="h-3.5 w-3.5" aria-hidden="true" />
@@ -218,7 +229,7 @@ export const HoldingsBoard: React.FC<HoldingsBoardProps> = ({
         {text.importCsv}
       </button>
     </>
-  );
+  ) : null;
 
   return (
     <Card padding="md" className="space-y-3">
@@ -230,6 +241,7 @@ export const HoldingsBoard: React.FC<HoldingsBoardProps> = ({
           </span>
         </div>
         <div className="flex flex-wrap gap-2">
+          {toolbarExtra}
           {jumpButtons}
           <button
             type="button"
@@ -252,7 +264,7 @@ export const HoldingsBoard: React.FC<HoldingsBoardProps> = ({
           <p className={`text-xs ${pnlTone(summary.unrealizedPnlPct)}`}>{formatSignedPct(summary.unrealizedPnlPct)}</p>
         </div>
         <div className="rounded-xl border border-white/10 bg-white/[0.02] px-3 py-2">
-          <p className="text-xs text-secondary">{text.realizedPnl}</p>
+          <p className="text-xs text-secondary">{realizedLabel ?? text.realizedPnl}</p>
           <p className={`mt-1 text-lg font-semibold ${pnlTone(summary.realizedPnl)}`}>
             {formatMoney(summary.realizedPnl, summary.currency)}
           </p>
@@ -278,9 +290,9 @@ export const HoldingsBoard: React.FC<HoldingsBoardProps> = ({
       ) : rows.length === 0 ? (
         <EmptyState
           title={text.emptyTitle}
-          description={text.emptyDescription}
+          description={emptyDescription ?? text.emptyDescription}
           className="border-none bg-transparent px-4 py-8 shadow-none"
-          action={(
+          action={emptyAction ?? (onJump ? (
             <div className="flex flex-wrap justify-center gap-2">
               <button type="button" className="btn-primary text-sm" onClick={() => onJump('trade')}>
                 {text.recordFirstTrade}
@@ -289,7 +301,7 @@ export const HoldingsBoard: React.FC<HoldingsBoardProps> = ({
                 {text.importCsv}
               </button>
             </div>
-          )}
+          ) : undefined)}
         />
       ) : (
         <>

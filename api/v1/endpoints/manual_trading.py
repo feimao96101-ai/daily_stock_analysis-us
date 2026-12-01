@@ -33,8 +33,12 @@ ACCOUNT_FIELDS = (
     "id", "status", "equity", "market_wide_margin_equity", "buying_power", "cash_balance",
     "net_liqidity", "long_market_value", "short_market_value", "realized_pl", "unrealized_pl",
     "daytrade_count", "max_position_size", "settled", "currency",
+    # Standard Alpaca account fields used by the holdings board.
+    "cash", "last_equity", "portfolio_value",
 )
-POSITION_FIELDS = ("symbol", "qty", "qty_available", "avg_entry_price", "current_price", "unrealized_pl", "unrealized_plpc")
+POSITION_FIELDS = (
+    "symbol", "qty", "qty_available", "avg_entry_price", "current_price", "unrealized_pl", "unrealized_plpc", "market_value",
+)
 
 
 class ConnectRequest(BaseModel):

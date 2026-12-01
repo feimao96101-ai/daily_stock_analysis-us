@@ -1,4 +1,4 @@
-import { useEffect, useState, type FormEvent } from 'react';
+import { useEffect, useRef, useState, type FormEvent } from 'react';
 import apiClient from '../../api';
 import { getParsedApiError } from '../../api/error';
 import { Card, InlineAlert } from '../common';
@@ -222,11 +222,18 @@ const secondsLeft = (approval: Approval, now: number) => {
   return Number.isFinite(expires) ? Math.max(0, Math.floor((expires - now) / 1000)) : 0;
 };
 
-export function TradingPanel() {
+type TradingPanelProps = {
+  /** Mode to open with when no stored intent decides it. */
+  defaultMode?: Mode;
+  /** Called after anything that changes broker state (connect, submit, cancel, reprice). */
+  onBrokerChange?: () => void;
+};
+
+export function TradingPanel({ defaultMode = 'paper', onBrokerChange }: TradingPanelProps = {}) {
   const { language } = useUiLanguage();
   const t = labels[language];
   const [restoredIntent] = useState(readStoredIntent);
-  const [mode, setMode] = useState<Mode>(restoredIntent?.mode ?? 'paper');
+  const [mode, setMode] = useState<Mode>(restoredIntent?.mode ?? defaultMode);
   const [configured, setConfigured] = useState<boolean | null>(null);
   const [symbol, setSymbol] = useState('');
   const [side, setSide] = useState<Side>('buy');
@@ -258,6 +265,18 @@ export function TradingPanel() {
   const [orderBusy, setOrderBusy] = useState(false);
   const [orderNotice, setOrderNotice] = useState('');
   const [orderError, setOrderError] = useState('');
+
+  const onBrokerChangeRef = useRef(onBrokerChange);
+  useEffect(() => {
+    onBrokerChangeRef.current = onBrokerChange;
+  }, [onBrokerChange]);
+  const isFirstLoadRef = useRef(true);
+
+  useEffect(() => {
+    // Every reload after the first follows a broker-changing action.
+    if (isFirstLoadRef.current) isFirstLoadRef.current = false;
+    else onBrokerChangeRef.current?.();
+  }, [reload]);
 
   useEffect(() => {
     const controller = new AbortController();

@@ -64,6 +64,10 @@ def _merge_portfolio_limitations(*groups: Iterable[str]) -> List[str]:
     return merged
 
 
+# Currency used for cross-account totals and risk views (US-first product default).
+PORTFOLIO_REPORTING_CURRENCY = "USD"
+
+
 class PortfolioConflictError(Exception):
     """Raised when request conflicts with existing portfolio state."""
 
@@ -498,7 +502,7 @@ class PortfolioService:
             account_rows = self.repo.list_accounts(include_inactive=False)
 
         accounts_payload: List[Dict[str, Any]] = []
-        aggregate_currency = "CNY"
+        aggregate_currency = PORTFOLIO_REPORTING_CURRENCY
         aggregate = {
             "total_cash": 0.0,
             "total_market_value": 0.0,

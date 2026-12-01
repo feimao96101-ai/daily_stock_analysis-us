@@ -98,7 +98,7 @@ export function summarizeHoldings(
     unrealizedPnl: unrealizedPnl != null && Number.isFinite(unrealizedPnl) ? unrealizedPnl : null,
     unrealizedPnlPct,
     realizedPnl: snapshot && Number.isFinite(Number(snapshot.realizedPnl)) ? Number(snapshot.realizedPnl) : null,
-    currency: snapshot?.currency || 'CNY',
+    currency: snapshot?.currency || 'USD',
   };
 }
 
@@ -168,4 +168,49 @@ export function buildHoldingsCsv(rows: HoldingBoardRow[], headers: string[]): st
   }
   // Prefix a BOM so spreadsheet apps detect UTF-8 for Chinese account names.
   return `${'\uFEFF'}${lines.join('\n')}\n`;
+}
+
+/** A position as returned by the Alpaca broker endpoints (string decimals). */
+export type BrokerPosition = {
+  symbol: string;
+  qty: string;
+  qty_available?: string | null;
+  avg_entry_price: string | null;
+  current_price: string | null;
+  unrealized_pl: string | null;
+  unrealized_plpc: string | null;
+  market_value?: string | null;
+};
+
+function toNumber(value: string | null | undefined): number | null {
+  if (value == null || value === '') return null;
+  const parsed = Number(value);
+  return Number.isFinite(parsed) ? parsed : null;
+}
+
+export function brokerPositionsToRows(positions: BrokerPosition[], accountName: string): HoldingRow[] {
+  return positions.map((position) => {
+    const quantity = toNumber(position.qty) ?? 0;
+    const avgCost = toNumber(position.avg_entry_price) ?? 0;
+    const lastPrice = toNumber(position.current_price);
+    const marketValue = toNumber(position.market_value) ?? (lastPrice != null ? lastPrice * quantity : 0);
+    const pnlPct = toNumber(position.unrealized_plpc);
+    return {
+      accountId: 0,
+      accountName,
+      symbol: position.symbol,
+      market: 'us',
+      currency: 'USD',
+      valuationCurrency: 'USD',
+      quantity,
+      avgCost,
+      totalCost: avgCost * quantity,
+      lastPrice: lastPrice ?? 0,
+      marketValueBase: marketValue,
+      unrealizedPnlBase: toNumber(position.unrealized_pl) ?? 0,
+      unrealizedPnlPct: pnlPct == null ? null : pnlPct * 100,
+      priceSource: lastPrice == null ? 'missing' : 'realtime_quote',
+      priceAvailable: lastPrice != null,
+    };
+  });
 }

@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import type { PortfolioSnapshotResponse } from '../../types/portfolio';
 import {
+  brokerPositionsToRows,
   buildHoldingBoardRows,
   buildHoldingsCsv,
   filterAndSortHoldings,
@@ -96,5 +97,17 @@ describe('holdingsBoard', () => {
     const csv = buildHoldingsCsv(rows, ['账户', '代码']);
     expect(csv.charCodeAt(0)).toBe(0xfeff);
     expect(csv).toContain('"华泰,A股",600519,cn,CNY,100,10,12,1200.00,200.00,20.00,100.00');
+  });
+
+  it('maps Alpaca positions into USD board rows', () => {
+    const [mapped] = brokerPositionsToRows([{
+      symbol: 'NVDA', qty: '4', avg_entry_price: '100', current_price: '110',
+      unrealized_pl: '40', unrealized_plpc: '0.1', market_value: null,
+    }], 'Paper');
+    expect(mapped).toMatchObject({
+      symbol: 'NVDA', quantity: 4, avgCost: 100, lastPrice: 110, marketValueBase: 440,
+      unrealizedPnlBase: 40, valuationCurrency: 'USD', priceAvailable: true,
+    });
+    expect(mapped.unrealizedPnlPct).toBeCloseTo(10);
   });
 });

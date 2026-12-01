@@ -7,7 +7,8 @@ import { portfolioApi } from '../api/portfolio';
 import type { ParsedApiError } from '../api/error';
 import { getParsedApiError } from '../api/error';
 import { ApiErrorAlert, Card, Badge, ConfirmDialog, EmptyState, InlineAlert, StatusDot } from '../components/common';
-import { TradingPanel } from '../components/portfolio/TradingPanel';
+import { BrokerWorkspace } from '../components/portfolio/BrokerWorkspace';
+import apiClient from '../api';
 import { HoldingsBoard, HoldingsOnboarding } from '../components/portfolio/HoldingsBoard';
 import type { HoldingsJumpTarget, QuickTradeMode } from '../components/portfolio/HoldingsBoard';
 import { PortfolioSignalSummary } from '../components/decision-signals/DecisionSignalDisplay';
@@ -384,7 +385,7 @@ function buildExposureRows(
   const accounts = snapshot.accounts || [];
   const totalMarketValue = Number(snapshot.totalMarketValue || 0);
   if (!Number.isFinite(totalMarketValue) || totalMarketValue <= 0) return [];
-  const snapshotCurrency = String(snapshot.currency || 'CNY').toUpperCase();
+  const snapshotCurrency = String(snapshot.currency || 'USD').toUpperCase();
   const rawPortfolioValue = accounts.reduce(
     (sum, account) => sum + sumPositionMarketValue(account.positions || []),
     0,
@@ -584,9 +585,9 @@ const DECISION_SIGNAL_MARKETS = new Set<DecisionSignalMarket>(['cn', 'hk', 'us',
 type PortfolioAccountMarket = 'cn' | 'hk' | 'us' | 'jp' | 'kr' | 'tw' | 'au';
 
 const ACCOUNT_MARKETS: Array<{ code: PortfolioAccountMarket; label: 'marketCn' | 'marketHk' | 'marketUs' | 'marketJp' | 'marketKr' | 'marketTw' | 'marketAu'; currency: string }> = [
+  { code: 'us', label: 'marketUs', currency: 'USD' },
   { code: 'cn', label: 'marketCn', currency: 'CNY' },
   { code: 'hk', label: 'marketHk', currency: 'HKD' },
-  { code: 'us', label: 'marketUs', currency: 'USD' },
   { code: 'jp', label: 'marketJp', currency: 'JPY' },
   { code: 'kr', label: 'marketKr', currency: 'KRW' },
   { code: 'tw', label: 'marketTw', currency: 'TWD' },
@@ -594,7 +595,7 @@ const ACCOUNT_MARKETS: Array<{ code: PortfolioAccountMarket; label: 'marketCn' |
 ];
 
 function defaultCurrencyForMarket(market: PortfolioAccountMarket): string {
-  return ACCOUNT_MARKETS.find((item) => item.code === market)?.currency ?? 'CNY';
+  return ACCOUNT_MARKETS.find((item) => item.code === market)?.currency ?? 'USD';
 }
 
 function toDecisionSignalMarket(value: string | null | undefined): DecisionSignalMarket | undefined {
@@ -651,7 +652,23 @@ const PortfolioPage: React.FC = () => {
     document.title = text.documentTitle;
   }, [text.documentTitle]);
 
-  const [workspace, setWorkspace] = useState<'portfolio' | 'trading'>('portfolio');
+  // Alpaca paper/live accounts read straight from the broker; 'ledger' is the manual bookkeeping view.
+  const [source, setSource] = useState<'paper' | 'live' | 'ledger'>('ledger');
+  const sourceTouchedRef = useRef(false);
+  const [toolsOpen, setToolsOpen] = useState(false);
+
+  useEffect(() => {
+    let cancelled = false;
+    // Open on the paper account when it is connected, unless the user already picked a view.
+    apiClient.get<{ configured?: boolean }>('/api/v1/manual-trading/paper/status')
+      .then(({ data }) => {
+        if (!cancelled && data?.configured && !sourceTouchedRef.current) setSource('paper');
+      })
+      .catch(() => undefined);
+    return () => {
+      cancelled = true;
+    };
+  }, []);
   const [accounts, setAccounts] = useState<PortfolioAccountItem[]>([]);
   const [selectedAccount, setSelectedAccount] = useState<AccountOption>('all');
   const [showCreateAccount, setShowCreateAccount] = useState(false);
@@ -1299,7 +1316,8 @@ const PortfolioPage: React.FC = () => {
       setSelectedAccount(accounts[0].id);
     }
     setQuickTradeHint(null);
-    scrollToEntry(target);
+    setToolsOpen(true);
+    window.setTimeout(() => scrollToEntry(target), 0);
   };
 
   const handleQuickTrade = (row: FlatPosition, mode: QuickTradeMode) => {
@@ -1323,8 +1341,11 @@ const PortfolioPage: React.FC = () => {
     setQuickTradeHint(language === 'zh'
       ? `已为 ${row.accountName} 的 ${row.symbol} 预填${actionLabel}交易，请核对数量和成交价后点击“提交交易”。`
       : `Prefilled a trade to ${actionLabel} ${row.symbol} in ${row.accountName}. Check quantity and price, then submit.`);
-    scrollToEntry('trade');
-    window.setTimeout(() => tradeQuantityInputRef.current?.focus(), 0);
+    setToolsOpen(true);
+    window.setTimeout(() => {
+      scrollToEntry('trade');
+      tradeQuantityInputRef.current?.focus();
+    }, 0);
   };
 
   const sectorPieData = useMemo(() => {
@@ -1864,6 +1885,16 @@ const PortfolioPage: React.FC = () => {
       decisionActionLabels,
     ) ?? text.alert
   );
+  // Exchange rates only matter once something is not in US dollars.
+  const showFxCard = useMemo(() => {
+    const isUsd = (value: string | null | undefined) => String(value || 'USD').toUpperCase() === 'USD';
+    // Without a snapshot (still loading or failed), fall back to the account list.
+    if (!snapshot) return accounts.some((account) => !isUsd(account.baseCurrency));
+    return !isUsd(snapshot.currency) || (snapshot.accounts || []).some((account) => (
+      !isUsd(account.baseCurrency)
+      || (account.positions || []).some((position) => !isUsd(position.valuationCurrency))
+    ));
+  }, [snapshot, accounts]);
   const snapshotQualityMessage = snapshot?.dataQuality === 'partial' && snapshot.limitations?.length
     ? snapshot.limitations
       .map((limitation) => formatPortfolioLimitation(limitation, language))
@@ -1872,22 +1903,32 @@ const PortfolioPage: React.FC = () => {
 
   return (
     <div className="portfolio-page min-h-screen space-y-4 p-4 md:p-6">
-      <nav aria-label={language === 'zh' ? '持仓工作台' : 'Portfolio workspace'} className="flex flex-wrap gap-2">
-        <button type="button" aria-pressed={workspace === 'portfolio'}
-          className={workspace === 'portfolio' ? 'btn-primary' : 'btn-secondary'}
-          onClick={() => setWorkspace('portfolio')}>{language === 'zh' ? '持仓分析' : 'Portfolio'}</button>
-        <button type="button" aria-pressed={workspace === 'trading'}
-          className={workspace === 'trading' ? 'btn-primary' : 'btn-secondary'}
-          onClick={() => setWorkspace('trading')}>{language === 'zh' ? '模拟／实盘交易' : 'Paper / live trading'}</button>
+      <div className="space-y-2">
+        <h1 className="text-xl md:text-2xl font-semibold text-foreground">{text.title}</h1>
+        <p className="text-xs md:text-sm text-secondary">{text.description}</p>
+      </div>
+      <nav aria-label={language === 'zh' ? '账户来源' : 'Account source'} className="flex flex-wrap gap-2">
+        {(['paper', 'live', 'ledger'] as const).map((value) => (
+          <button
+            key={value}
+            type="button"
+            aria-pressed={source === value}
+            className={source === value ? 'btn-primary' : 'btn-secondary'}
+            onClick={() => {
+              sourceTouchedRef.current = true;
+              setSource(value);
+            }}
+          >
+            {value === 'paper'
+              ? (language === 'zh' ? 'Alpaca 模拟盘' : 'Alpaca paper')
+              : value === 'live'
+                ? (language === 'zh' ? 'Alpaca 实盘' : 'Alpaca live')
+                : (language === 'zh' ? '手工账户' : 'Manual accounts')}
+          </button>
+        ))}
       </nav>
-      {workspace === 'trading' ? <TradingPanel /> : <>
+      {source !== 'ledger' ? <BrokerWorkspace key={source} mode={source} language={language} /> : <>
       <section className="space-y-3">
-        <div className="space-y-2">
-          <h1 className="text-xl md:text-2xl font-semibold text-foreground">{text.title}</h1>
-          <p className="text-xs md:text-sm text-secondary">
-            {text.description}
-          </p>
-        </div>
         {hasAccounts ? (
           <div className="rounded-xl border border-white/10 bg-white/[0.02] p-3">
             <div className="grid grid-cols-1 xl:grid-cols-[minmax(0,1fr)_220px_280px] gap-2 items-end">
@@ -2079,20 +2120,20 @@ const PortfolioPage: React.FC = () => {
         />
       ) : null}
 
-      <section className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-4 gap-3">
+      <section className={`grid grid-cols-1 gap-3 ${showFxCard ? 'md:grid-cols-2 xl:grid-cols-4' : 'md:grid-cols-3'}`}>
         <Card variant="gradient" padding="md">
           <p className="text-xs text-secondary">{text.totalEquity}</p>
-          <p className="mt-1 text-xl font-semibold text-foreground">{formatMoney(snapshot?.totalEquity, snapshot?.currency || 'CNY')}</p>
+          <p className="mt-1 text-xl font-semibold text-foreground">{formatMoney(snapshot?.totalEquity, snapshot?.currency || 'USD')}</p>
         </Card>
         <Card variant="gradient" padding="md">
           <p className="text-xs text-secondary">{text.totalMarketValue}</p>
-          <p className="mt-1 text-xl font-semibold text-foreground">{formatMoney(snapshot?.totalMarketValue, snapshot?.currency || 'CNY')}</p>
+          <p className="mt-1 text-xl font-semibold text-foreground">{formatMoney(snapshot?.totalMarketValue, snapshot?.currency || 'USD')}</p>
         </Card>
         <Card variant="gradient" padding="md">
           <p className="text-xs text-secondary">{text.totalCash}</p>
-          <p className="mt-1 text-xl font-semibold text-foreground">{formatMoney(snapshot?.totalCash, snapshot?.currency || 'CNY')}</p>
+          <p className="mt-1 text-xl font-semibold text-foreground">{formatMoney(snapshot?.totalCash, snapshot?.currency || 'USD')}</p>
         </Card>
-        <Card variant="gradient" padding="md">
+        {showFxCard ? <Card variant="gradient" padding="md">
           <div className="flex items-start justify-between gap-3">
             <p className="text-xs text-secondary">{text.fxStatus}</p>
             <button
@@ -2117,7 +2158,7 @@ const PortfolioPage: React.FC = () => {
               className="mt-3 rounded-xl px-3 py-2 text-xs shadow-none"
             />
           ) : null}
-        </Card>
+        </Card> : null}
       </section>
 
       <HoldingsBoard
@@ -2143,6 +2184,17 @@ const PortfolioPage: React.FC = () => {
         ) : null}
       />
 
+      <details
+        className="rounded-xl border border-white/10 bg-white/[0.02] p-3"
+        open={toolsOpen}
+        onToggle={(event) => setToolsOpen(event.currentTarget.open)}
+      >
+        <summary className="cursor-pointer select-none text-sm font-semibold text-foreground">
+          {language === 'zh'
+            ? '更多工具：风险分析、手工录入、CSV 导入、流水记录'
+            : 'More tools: risk, manual entry, CSV import, ledger history'}
+        </summary>
+        <div className="mt-3 space-y-4">
       <section>
         <Card padding="md">
           <h2 className="text-sm font-semibold text-foreground mb-3">
@@ -2249,7 +2301,7 @@ const PortfolioPage: React.FC = () => {
             </div>
             <div className="flex flex-wrap items-center gap-2 text-xs text-secondary">
               <span>{riskDashboardText.positions}: {positionCount}</span>
-              <span>{text.totalMarketValue}: {formatMoney(exposureTotal, snapshot?.currency || 'CNY')}</span>
+              <span>{text.totalMarketValue}: {formatMoney(exposureTotal, snapshot?.currency || 'USD')}</span>
             </div>
           </div>
           <div className="grid gap-4 xl:grid-cols-[minmax(0,1.25fr)_minmax(0,0.75fr)]">
@@ -2272,14 +2324,14 @@ const PortfolioPage: React.FC = () => {
               <PortfolioExposureList
                 title={riskDashboardText.marketExposure}
                 rows={marketExposureRows}
-                currency={snapshot?.currency || 'CNY'}
+                currency={snapshot?.currency || 'USD'}
                 emptyLabel={exposureEmptyLabel}
                 positionLabel={riskDashboardText.positions}
               />
               <PortfolioExposureList
                 title={riskDashboardText.currencyExposure}
                 rows={currencyExposureRows}
-                currency={snapshot?.currency || 'CNY'}
+                currency={snapshot?.currency || 'USD'}
                 emptyLabel={exposureEmptyLabel}
                 positionLabel={riskDashboardText.positions}
               />
@@ -2582,6 +2634,8 @@ const PortfolioPage: React.FC = () => {
           </div>
         </Card>
       </section>
+        </div>
+      </details>
       </>}
       </>}
       <ConfirmDialog

@@ -6,6 +6,7 @@ import { createApiError, createParsedApiError } from '../../api/error';
 import { UiLanguageProvider } from '../../contexts/UiLanguageContext';
 import type { DecisionSignalItem } from '../../types/decisionSignals';
 import { UI_LANGUAGE_STORAGE_KEY } from '../../utils/uiLanguage';
+import apiClient from '../../api';
 import PortfolioPage from '../PortfolioPage';
 
 const {
@@ -59,6 +60,11 @@ vi.mock('../../api/decisionSignals', () => ({
     list: listDecisionSignals,
     getLatest: getLatestDecisionSignals,
   },
+}));
+
+vi.mock('../../api', () => ({
+  // Broker status probe: report "not connected" so the page stays on manual accounts.
+  default: { get: vi.fn(async () => ({ data: { configured: false } })), post: vi.fn(), delete: vi.fn() },
 }));
 
 vi.mock('../../api/portfolio', () => ({
@@ -119,6 +125,7 @@ function makeAccounts(items: AccountItem[] = [{ id: 1, name: 'Main' }]) {
 
 function makeSnapshot(options: {
   accountId?: number;
+  currency?: string;
   fxStale?: boolean;
   accountCount?: number;
   dataQuality?: string;
@@ -129,7 +136,7 @@ function makeSnapshot(options: {
   return {
     asOf: '2026-03-19',
     costMethod: 'fifo' as const,
-    currency: 'CNY',
+    currency: options.currency ?? 'CNY',
     accountCount: options.accountCount ?? 1,
     totalCash: 1000,
     totalMarketValue: 2000,
@@ -288,6 +295,7 @@ describe('PortfolioPage FX refresh', () => {
   beforeEach(() => {
     vi.clearAllMocks();
     window.localStorage.clear();
+    vi.mocked(apiClient.get).mockImplementation(async () => ({ data: { configured: false } }));
 
     getAccounts.mockResolvedValue(makeAccounts());
     getSnapshot.mockImplementation(async ({ accountId }: { accountId?: number } = {}) => makeSnapshot({ accountId, fxStale: true }));
@@ -717,7 +725,7 @@ describe('PortfolioPage FX refresh', () => {
     expect(screen.getByText(/预填清仓交易/)).toBeInTheDocument();
     expect(createTrade).not.toHaveBeenCalled();
 
-    fireEvent.click(within(row).getByRole('button', { name: '加仓' }));
+    fireEvent.click(within(row).getByRole('button', { name: '买入' }));
     expect(screen.getByPlaceholderText('数量（必填）')).toHaveValue(null);
     expect(screen.getByText(/预填加仓交易/)).toBeInTheDocument();
   });
@@ -754,6 +762,32 @@ describe('PortfolioPage FX refresh', () => {
     expect(await screen.findByRole('button', { name: '录入第一笔交易' })).toBeInTheDocument();
     expect(screen.getAllByRole('button', { name: '导入 CSV' }).length).toBeGreaterThan(0);
     expect(screen.queryByText('三步建立你的持仓看板')).not.toBeInTheDocument();
+  });
+
+  it('opens on the Alpaca paper account when it is connected', async () => {
+    vi.mocked(apiClient.get).mockImplementation(async (url: string) => {
+      if (url.endsWith('/status')) return { data: { configured: true, source: 'env' } };
+      if (url.endsWith('/account')) return { data: { account: { equity: '5000', cash: '5000' } } };
+      return { data: { positions: [], orders: [] } };
+    });
+    render(<PortfolioPage />);
+    expect(await screen.findByRole('button', { name: 'Alpaca 模拟盘', pressed: true })).toBeInTheDocument();
+    expect(await screen.findByRole('button', { name: '下单买入' })).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole('button', { name: '手工账户' }));
+    expect(await screen.findByText('更多工具：风险分析、手工录入、CSV 导入、流水记录')).toBeInTheDocument();
+  });
+
+  it('hides the FX card when every account and position is in USD', async () => {
+    getAccounts.mockResolvedValue(makeAccounts([{ id: 1, name: 'US', baseCurrency: 'USD' }]));
+    getSnapshot.mockImplementation(async () => {
+      const snapshot = makeSnapshot({ currency: 'USD', fxStale: false });
+      return { ...snapshot, accounts: [{ ...snapshot.accounts[0], baseCurrency: 'USD' }] };
+    });
+    render(<PortfolioPage />);
+    await waitForInitialLoad();
+    expect(await screen.findByText('USD 3,000.00')).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: '刷新汇率' })).not.toBeInTheDocument();
   });
 
   it('shows onboarding steps when no account exists', async () => {

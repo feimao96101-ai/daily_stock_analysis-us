@@ -23,7 +23,7 @@ export function getTodayIso(): string {
 
 export function formatMoney(
   value: number | undefined | null,
-  currency = 'CNY',
+  currency = 'USD',
   language?: UiLanguage,
 ): string {
   if (value == null || Number.isNaN(value)) return '--';

@@ -253,7 +253,17 @@ class Backend {
     this.stopping = true;
     this.setStatus('stopping');
     this.log(`Stopping backend pid=${child.pid}`);
-    await terminate(child.pid, { group: true });
+    // Wait on the exit event: polling with kill(pid, 0) sees an unreaped zombie as alive.
+    const exited = new Promise((resolve) => {
+      if (child.exitCode !== null || child.signalCode !== null) resolve();
+      else child.once('exit', resolve);
+    });
+    try { process.kill(-child.pid, 'SIGTERM'); } catch (_) { /* already gone */ }
+    const timedOut = await Promise.race([exited.then(() => false), sleep(8000).then(() => true)]);
+    if (timedOut) {
+      try { process.kill(-child.pid, 'SIGKILL'); } catch (_) { /* already gone */ }
+      await exited;
+    }
     this.child = null;
     this.setStatus('stopped');
   }

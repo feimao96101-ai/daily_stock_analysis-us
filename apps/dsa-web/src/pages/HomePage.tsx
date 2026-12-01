@@ -32,6 +32,7 @@ import {
 } from '../components/watchlist/HomeStockWorkspace';
 import { isWatchlistRowPendingAnalysis } from '../components/watchlist/watchlistRowState';
 import { useDashboardLifecycle, useHomeDashboardState } from '../hooks';
+import { LauncherRestartButton } from '../desktop/LauncherRestartButton';
 import { localizeStockPoolDuplicateError, localizeStockPoolInputError } from '../stores/stockPoolStore';
 import { useWatchlist } from '../hooks/useWatchlist';
 import { useUiLanguage } from '../contexts/UiLanguageContext';
@@ -1605,6 +1606,7 @@ const HomePage: React.FC = () => {
               ) : null}
             </div>
             <div className="flex min-w-0 flex-wrap items-center gap-2.5">
+              <LauncherRestartButton className="h-10 flex-1 whitespace-nowrap md:flex-none" />
               <MarketReviewRegionSelector
                 value={marketReviewRegionOverride}
                 disabled={isSubmittingMarketReview}

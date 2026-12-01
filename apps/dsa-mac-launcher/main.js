@@ -134,9 +134,12 @@ async function restartBackend() {
   lastError = '';
   refreshMenus();
   try {
+    // Return to the page the user was on once the backend is back.
+    const current = mainWindow ? mainWindow.webContents.getURL() : '';
+    const returnUrl = current.startsWith(backend.url) ? current : backend.url;
     if (mainWindow) mainWindow.loadURL(loadingUrl('正在重启后端…'));
     await backend.restart();
-    if (mainWindow) mainWindow.loadURL(backend.url);
+    if (mainWindow) mainWindow.loadURL(returnUrl);
   } catch (err) {
     lastError = err.message || String(err);
     backend.setStatus('error', lastError);
@@ -145,6 +148,13 @@ async function restartBackend() {
     busy = false;
     refreshMenus();
   }
+}
+
+// Only the bundled loading page and the local backend's own pages may drive the launcher.
+function isTrustedSender(event) {
+  const url = (event.senderFrame && event.senderFrame.url) || '';
+  const loadingPage = `file://${path.join(__dirname, 'loading.html')}`;
+  return url.startsWith(loadingPage) || (backend && url.startsWith(backend.url));
 }
 
 function openLog() {
@@ -227,8 +237,8 @@ function createTray() {
 app.whenReady().then(() => {
   const logFile = path.join(app.getPath('logs'), 'backend.log');
   backend = new Backend({ repoDir: resolveRepoDir(), logFile, onStatus, confirmKill });
-  ipcMain.on('launcher:restart', restartBackend);
-  ipcMain.on('launcher:open-log', openLog);
+  ipcMain.on('launcher:restart', (event) => { if (isTrustedSender(event)) restartBackend(); });
+  ipcMain.on('launcher:open-log', (event) => { if (isTrustedSender(event)) openLog(); });
   createWindow();
   createTray();
   refreshMenus();

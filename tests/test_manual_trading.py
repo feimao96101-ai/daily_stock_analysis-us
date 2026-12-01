@@ -38,6 +38,7 @@ class ApprovalGatedTradingTest(unittest.TestCase):
         echo = {
             "symbol": intent["symbol"], "side": intent["side"],
             "quantity": intent["quantity"], "limit_price": intent["limit_price"],
+            "order_type": intent["order_type"],
             "acknowledgement": approval.LIVE_ACKNOWLEDGEMENT if mode == "live" else approval.PAPER_ACKNOWLEDGEMENT,
         }
         if mode == "live":
@@ -94,6 +95,80 @@ class ApprovalGatedTradingTest(unittest.TestCase):
                 "time_in_force": "day", "position_intent": "buy_to_open",
                 "client_order_id": intent["client_order_id"],
             })
+
+    def test_market_order_goes_through_the_same_gate_without_a_limit_price(self):
+        for mode in ("paper", "live"):
+            intent = self.make_intent(mode, order_type="market", limit_price=None)
+            self.assertEqual(intent["order_type"], "market")
+            self.assertIsNone(intent["limit_price"])
+            with patch.object(manual_trading, "trading_request") as broker:
+                # Unapproved market intents cannot reach the broker either.
+                refused = self.client.post(
+                    f"/{mode}/orders", json={"intent_id": intent["id"], "approval_token": "x" * 20}, headers=self.origin,
+                )
+                self.assertEqual(refused.status_code, 403)
+                broker.assert_not_called()
+            approved = self.approve(intent, mode)
+            self.assertEqual(approved.status_code, 200, approved.text)
+            token = approved.json()["approval_token"]
+            with patch.object(manual_trading, "trading_request", side_effect=[
+                None, {"class": "us_equity", "tradable": True}, {"id": f"{mode}-order", "status": "accepted", "type": "market"},
+            ]) as broker:
+                result = self.client.post(
+                    f"/{mode}/orders", json={"intent_id": intent["id"], "approval_token": token}, headers=self.origin,
+                )
+                self.assertEqual(result.status_code, 200, result.text)
+                self.assertEqual(broker.call_args.kwargs["json"], {
+                    "symbol": "AAPL", "side": "buy", "qty": "2", "type": "market",
+                    "time_in_force": "day", "position_intent": "buy_to_open",
+                    "client_order_id": intent["client_order_id"],
+                })
+
+    def test_order_type_and_price_must_agree(self):
+        base = {"symbol": "AAPL", "side": "buy", "quantity": 2}
+        with patch.object(manual_trading, "trading_request") as broker:
+            for body in (
+                {**base},
+                {**base, "order_type": "limit", "limit_price": None},
+                {**base, "order_type": "market", "limit_price": "150.25"},
+                {**base, "order_type": "stop", "limit_price": "150.25"},
+            ):
+                response = self.client.post("/paper/intents", json=body, headers=self.origin)
+                self.assertEqual(response.status_code, 422, body)
+            broker.assert_not_called()
+
+    def test_approving_a_different_order_type_than_stored_fails(self):
+        limit_intent = self.make_intent()
+        market_intent = self.make_intent(order_type="market", limit_price=None)
+        with patch.object(manual_trading, "trading_request") as broker:
+            result = self.approve(limit_intent, order_type="market", limit_price=None)
+            self.assertEqual(result.json()["detail"]["error"], "params_mismatch")
+            result = self.approve(market_intent, order_type="limit", limit_price="150.25")
+            self.assertEqual(result.json()["detail"]["error"], "params_mismatch")
+            broker.assert_not_called()
+
+    def test_ledger_created_before_market_orders_is_migrated(self):
+        import sqlite3
+        path = os.environ["TRADE_APPROVAL_DB_PATH"]
+        legacy = sqlite3.connect(path)
+        legacy.executescript(
+            "CREATE TABLE trade_intents (id TEXT PRIMARY KEY, mode TEXT NOT NULL, symbol TEXT NOT NULL, side TEXT NOT NULL, "
+            "quantity INTEGER NOT NULL, limit_price TEXT NOT NULL, client_order_id TEXT NOT NULL UNIQUE, source TEXT NOT NULL, "
+            "signal_ref TEXT, signal_summary TEXT, note TEXT, status TEXT NOT NULL, created_at TEXT NOT NULL, "
+            "updated_at TEXT NOT NULL, broker_order_id TEXT);"
+            "CREATE TABLE trade_approvals (id TEXT PRIMARY KEY, intent_id TEXT NOT NULL, token_hash TEXT NOT NULL, "
+            "issued_at TEXT NOT NULL, expires_at TEXT NOT NULL, redeemed_at TEXT, echo_symbol TEXT NOT NULL, "
+            "echo_side TEXT NOT NULL, echo_quantity INTEGER NOT NULL, echo_limit_price TEXT NOT NULL, "
+            "acknowledgement TEXT NOT NULL, actor TEXT NOT NULL);"
+            "INSERT INTO trade_intents VALUES ('old1', 'paper', 'AAPL', 'buy', 1, '10.00', 'cid-old', 'manual', "
+            "NULL, NULL, NULL, 'draft', '2026-01-01T00:00:00+00:00', '2026-01-01T00:00:00+00:00', NULL);"
+        )
+        legacy.commit()
+        legacy.close()
+        old = self.client.get("/paper/intents/old1", headers=self.origin).json()["intent"]
+        self.assertEqual((old["order_type"], old["limit_price"]), ("limit", "10.00"))
+        self.assertEqual(self.approve(old).status_code, 200)
+        self.assertEqual(self.make_intent(order_type="market", limit_price=None)["order_type"], "market")
 
     def test_a_token_cannot_be_replayed(self):
         intent = self.make_intent()

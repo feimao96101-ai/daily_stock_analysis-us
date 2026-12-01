@@ -53,10 +53,37 @@ describe('TradingPanel', () => {
 
   it('creates an intent without ever touching the order endpoint', async () => {
     await openDraft();
-    expect(screen.getByText('AAPL · 买入 · 2 · USD 150.25')).toBeInTheDocument();
+    expect(screen.getByText('AAPL · 买入 · 2 · 限价 USD 150.25')).toBeInTheDocument();
     const calls = vi.mocked(apiClient.post).mock.calls.map((call) => String(call[0]));
     expect(calls.some((url) => url.endsWith('/orders'))).toBe(false);
     expect(calls).toContain('/api/v1/manual-trading/paper/intents');
+  });
+
+  it('creates a market intent without a price and echoes the type on approval', async () => {
+    const marketIntent = { ...draftIntent, order_type: 'market', limit_price: null };
+    vi.mocked(apiClient.post).mockImplementation(async (url) => {
+      if (url.endsWith('/approve')) return { data: approval };
+      if (url.endsWith('/intents')) return { data: { intent: marketIntent } };
+      return { data: {} };
+    });
+    render(<UiLanguageProvider><TradingPanel /></UiLanguageProvider>);
+    await waitFor(() => expect(screen.getByRole('button', { name: '创建待批准订单' })).toBeEnabled());
+    fireEvent.change(screen.getByLabelText('股票代码'), { target: { value: 'AAPL' } });
+    fireEvent.change(screen.getByLabelText('整股数量'), { target: { value: '2' } });
+    fireEvent.click(screen.getByRole('radio', { name: '现价（市价单）' }));
+    expect(screen.queryByLabelText('限价（USD）')).not.toBeInTheDocument();
+    expect(screen.getByRole('note')).toHaveTextContent('市价单不设价格上限');
+    fireEvent.click(screen.getByRole('button', { name: '创建待批准订单' }));
+    await screen.findByText('AAPL · 买入 · 2 · 现价（市价单） · 按成交时市价');
+
+    const intentCall = vi.mocked(apiClient.post).mock.calls.find((call) => String(call[0]).endsWith('/intents'));
+    expect(intentCall?.[1]).toMatchObject({ symbol: 'AAPL', quantity: 2, order_type: 'market', limit_price: null });
+    fireEvent.click(screen.getByRole('checkbox', { name: '我本人确认以上参数，并批准这笔订单' }));
+    fireEvent.click(screen.getByRole('button', { name: '批准并生成一次性令牌' }));
+    await screen.findByText(/已批准 · 令牌剩余/);
+    const approveCall = vi.mocked(apiClient.post).mock.calls.find((call) => String(call[0]).endsWith('/approve'));
+    expect(approveCall?.[1]).toMatchObject({ order_type: 'market', limit_price: null });
+    expect(vi.mocked(apiClient.post).mock.calls.some((call) => String(call[0]).endsWith('/orders'))).toBe(false);
   });
 
   it('approval stays disabled until the human ticks the confirmation box', async () => {

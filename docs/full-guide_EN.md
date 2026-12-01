@@ -1896,8 +1896,8 @@ Default safety boundaries:
 
 For more questions, please [submit an Issue](https://github.com/ZhuLinsen/daily_stock_analysis/issues)
 
-## Alpaca limit orders in Portfolio
+## Alpaca stock orders in Portfolio (limit / market)
 
-Open Paper / Live Trading in Portfolio to review and submit whole-share limit orders locally. The switch defaults to paper mode. For an in-app connection, enter the credentials for the selected mode and select Verify and connect. In-app credentials stay in process memory and must be reentered after a restart. Alternatively, configure `DSA_ALPACA_PAPER_KEY_ID`, `DSA_ALPACA_PAPER_SECRET_KEY`, `DSA_ALPACA_LIVE_KEY_ID`, and `DSA_ALPACA_LIVE_SECRET_KEY` for the server process and restart it. Credentials stay on the server. The trading endpoints accept local browser requests only.
+Open Paper / Live Trading in Portfolio to review and submit whole-share orders locally, choosing either Limit or Market (current price). The switch defaults to paper mode. For an in-app connection, enter the credentials for the selected mode and select Verify and connect. In-app credentials stay in process memory and must be reentered after a restart. Alternatively, configure `DSA_ALPACA_PAPER_KEY_ID`, `DSA_ALPACA_PAPER_SECRET_KEY`, `DSA_ALPACA_LIVE_KEY_ID`, and `DSA_ALPACA_LIVE_SECRET_KEY` for the server process and restart it. Credentials stay on the server. The trading endpoints accept local browser requests only.
 
-Orders are DAY limit orders for regular sessions and may partially fill or remain unfilled. Broker orders are listed separately from the local portfolio ledger. If submission is uncertain, retry using the same request ID.
+All orders are DAY orders. Limit orders may partially fill or remain unfilled. Market orders carry no price and fill at the broker's market price, which can differ from the price you saw (slippage); submitted outside the regular session they wait and fill at the next open. Market orders go through the same create → human approval → submit flow, and the approval echoes the order type. An open market order can be cancelled but not repriced. Broker orders are listed separately from the local portfolio ledger. If submission is uncertain, retry using the same request ID.

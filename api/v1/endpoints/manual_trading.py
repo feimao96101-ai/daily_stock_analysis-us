@@ -1,4 +1,4 @@
-"""Local, human-approved Alpaca limit orders.
+"""Local, human-approved Alpaca limit and market orders.
 
 Every broker POST in this module is gated by a single-use approval token that
 was issued by an explicit human action on a stored intent. Orders cannot be
@@ -16,7 +16,7 @@ from urllib.parse import urlsplit
 
 import requests
 from fastapi import APIRouter, HTTPException, Query, Request
-from pydantic import BaseModel, ConfigDict, Field, SecretStr, ValidationError
+from pydantic import BaseModel, ConfigDict, Field, SecretStr, ValidationError, model_validator
 from starlette.concurrency import run_in_threadpool
 
 from src.services import trade_approval_service as approval
@@ -28,7 +28,7 @@ BASE_URL = {"paper": "https://paper-api.alpaca.markets", "live": "https://api.al
 _session_credentials: dict[str, tuple[str, str]] = {}
 _credential_lock = Lock()
 LOCAL_HOSTS = {"127.0.0.1", "::1", "localhost"}
-ORDER_FIELDS = ("id", "client_order_id", "symbol", "side", "qty", "status", "filled_qty", "filled_avg_price", "submitted_at", "limit_price")
+ORDER_FIELDS = ("id", "client_order_id", "symbol", "side", "qty", "status", "filled_qty", "filled_avg_price", "submitted_at", "limit_price", "type")
 ACCOUNT_FIELDS = (
     "id", "status", "equity", "market_wide_margin_equity", "buying_power", "cash_balance",
     "net_liqidity", "long_market_value", "short_market_value", "realized_pl", "unrealized_pl",
@@ -43,7 +43,25 @@ class ConnectRequest(BaseModel):
     secret_key: SecretStr = Field(min_length=1, max_length=256)
 
 
-class IntentRequest(BaseModel):
+OrderType = Literal["limit", "market"]
+
+
+class _OrderPriceRule(BaseModel):
+    """Limit orders carry a price; market orders fill at the broker's price and must not."""
+
+    order_type: OrderType = "limit"
+    limit_price: Optional[Decimal] = Field(None, gt=0, max_digits=12, decimal_places=2)
+
+    @model_validator(mode="after")
+    def _check_price(self):
+        if self.order_type == "limit" and self.limit_price is None:
+            raise ValueError("limit_price is required for limit orders")
+        if self.order_type == "market" and self.limit_price is not None:
+            raise ValueError("market orders must not carry limit_price")
+        return self
+
+
+class IntentRequest(_OrderPriceRule):
     """An order proposal the human still has to approve. Never reaches the broker."""
 
     model_config = ConfigDict(extra="forbid")
@@ -51,14 +69,13 @@ class IntentRequest(BaseModel):
     symbol: str = Field(min_length=1, max_length=10)
     side: Literal["buy", "sell"]
     quantity: int = Field(strict=True, gt=0, le=9_007_199_254_740_991)
-    limit_price: Decimal = Field(gt=0, max_digits=12, decimal_places=2)
     source: Literal["manual", "decision_signal", "report"] = "manual"
     signal_ref: Optional[str] = Field(None, max_length=64)
     signal_summary: Optional[dict[str, Any]] = None
     note: Optional[str] = Field(None, max_length=500)
 
 
-class ApprovalRequest(BaseModel):
+class ApprovalRequest(_OrderPriceRule):
     """The human echoes back the exact parameters they are approving."""
 
     model_config = ConfigDict(extra="forbid")
@@ -66,7 +83,6 @@ class ApprovalRequest(BaseModel):
     symbol: str = Field(min_length=1, max_length=10)
     side: Literal["buy", "sell"]
     quantity: int = Field(strict=True, gt=0, le=9_007_199_254_740_991)
-    limit_price: Decimal = Field(gt=0, max_digits=12, decimal_places=2)
     acknowledgement: str = Field(min_length=1, max_length=200)
     live_ack: Optional[str] = Field(None, max_length=20)
 
@@ -288,6 +304,7 @@ def create_intent(mode: TradingMode, intent: IntentRequest, request: Request):
             symbol=intent.symbol,
             side=intent.side,
             quantity=intent.quantity,
+            order_type=intent.order_type,
             limit_price=intent.limit_price,
             source=intent.source,
             signal_ref=intent.signal_ref,
@@ -325,6 +342,7 @@ def approve_intent(mode: TradingMode, intent_id: str, body: ApprovalRequest, req
             symbol=body.symbol,
             side=body.side,
             quantity=body.quantity,
+            order_type=body.order_type,
             limit_price=body.limit_price,
             acknowledgement=body.acknowledgement,
             live_ack=body.live_ack,
@@ -382,7 +400,8 @@ def _place_approved_order(mode: TradingMode, intent: dict, client_id: str) -> di
         if (
             existing.get("symbol") != intent["symbol"] or existing.get("side") != intent["side"]
             or Decimal(str(existing.get("qty"))) != Decimal(intent["quantity"])
-            or Decimal(str(existing.get("limit_price") or 0)) != Decimal(intent["limit_price"])
+            or (existing.get("type") or "limit") != intent["order_type"]
+            or Decimal(str(existing.get("limit_price") or 0)) != Decimal(intent["limit_price"] or 0)
         ):
             raise HTTPException(409, "This request ID already belongs to a different order.")
         return existing
@@ -397,12 +416,15 @@ def _place_approved_order(mode: TradingMode, intent: dict, client_id: str) -> di
             available = Decimal(0)
         if not available.is_finite() or available < Decimal(intent["quantity"]):
             raise HTTPException(422, "Available shares are insufficient for this sale.")
-    submitted = trading_request(mode, "POST", "/v2/orders", json={
+    order_body = {
         "symbol": intent["symbol"], "side": intent["side"], "qty": str(intent["quantity"]),
-        "type": "limit", "limit_price": str(intent["limit_price"]),
+        "type": intent["order_type"],
         "time_in_force": "day", "client_order_id": client_id,
         "position_intent": "buy_to_open" if intent["side"] == "buy" else "sell_to_close",
-    })
+    }
+    if intent["order_type"] == "limit":
+        order_body["limit_price"] = str(intent["limit_price"])
+    submitted = trading_request(mode, "POST", "/v2/orders", json=order_body)
     return submitted
 
 

@@ -13,6 +13,7 @@ type Order = {
   qty: string;
   status: string;
   limit_price: string | null;
+  type?: string | null;
   filled_qty: string;
   filled_avg_price: string | null;
 };
@@ -33,6 +34,7 @@ type Position = {
   unrealized_pl: string | null;
   unrealized_plpc: string | null;
 };
+type OrderType = 'limit' | 'market';
 /** A proposal stored on the server. It is not an order until a human approves it. */
 type Intent = {
   id: string;
@@ -40,7 +42,9 @@ type Intent = {
   symbol: string;
   side: Side;
   quantity: number;
-  limit_price: string;
+  /** Missing on intents stored before market orders existed; treat as limit. */
+  order_type?: OrderType;
+  limit_price: string | null;
   client_order_id: string;
   source: string;
   signal_ref: string | null;
@@ -71,7 +75,7 @@ const LIVE_ACKNOWLEDGEMENT = 'I personally approve this live order and accept re
 
 const labels = {
   zh: {
-    title: 'Alpaca 限价交易', paper: '模拟盘', live: '实盘', toggle: '切换到实盘',
+    title: 'Alpaca 股票交易', paper: '模拟盘', live: '实盘', toggle: '切换到实盘',
     hint: 'DSA 只生成待批准订单。创建 → 批准 → 提交，每一步都需要人工确认，系统不会自动下单。',
     connect: '验证并连接', key: 'API Key ID', secret: 'Secret Key',
     restartRequired: '当前后端尚未加载密钥连接接口。请重启 DSA 后端，再重新打开此页。',
@@ -90,6 +94,9 @@ const labels = {
     positions: '券商持仓', emptyPositions: '暂无持仓', shares: '股数', entry: '成本', current: '现价',
     symbol: '股票代码', side: '方向', buy: '买入', sell: '卖出', qty: '整股数量',
     price: '限价（USD）', create: '创建待批准订单',
+    orderType: '价格类型', limitOrder: '限价', marketOrder: '现价（市价单）', marketPrice: '按成交时市价',
+    marketRisk: '市价单不设价格上限，按券商撮合时的市场价成交，可能和你看到的价格有偏差（滑点），流动性差或开盘、消息时段偏差更大。非常规交易时段提交时会排队到下一个开盘按开盘价成交。',
+    marketLiveRisk: '实盘市价单会立即动用真实资金，且成交价无法预先锁定。',
     draftTitle: '待批准订单', approving: '正在批准…',
     liveWarning: '实盘模式：提交后的订单会动用真实资金。',
     approve: '批准并生成一次性令牌',
@@ -104,7 +111,7 @@ const labels = {
     useSignal: '按信号填入', entryRange: '入场区间', stop: '止损', target: '目标', score: '评分',
     cancel: '取消该待批准订单', recent: '最近订单', refresh: '刷新订单', empty: '暂无订单',
     status: '订单状态', filled: '已成交', waiting: '正在处理…',
-    invalid: '请填写有效代码、整股数量及限价。',
+    invalid: '请填写有效代码、整股数量；限价单还需填写限价。',
     submitted: '订单已提交', brokerStatus: '券商状态',
     uncertain: '提交未能确认。如需重试，必须重新批准。',
     accountScope: '券商订单和本地持仓账本分别显示。', expiry: '当日有效 · 常规交易时段',
@@ -118,7 +125,7 @@ const labels = {
     invalidPrice: '请填写有效的新限价（最多两位小数）。',
   },
   en: {
-    title: 'Alpaca limit orders', paper: 'Paper', live: 'Live', toggle: 'Switch to live',
+    title: 'Alpaca stock orders', paper: 'Paper', live: 'Live', toggle: 'Switch to live',
     hint: 'DSA only creates pending intents. Create → approve → submit: every step needs a human click. Nothing trades automatically.',
     connect: 'Verify and connect', key: 'API Key ID', secret: 'Secret Key',
     restartRequired: 'This server has not loaded the connection endpoint. Restart the DSA backend and reopen this page.',
@@ -137,6 +144,9 @@ const labels = {
     positions: 'Broker positions', emptyPositions: 'No positions', shares: 'shares', entry: 'Entry', current: 'Price',
     symbol: 'Symbol', side: 'Side', buy: 'Buy', sell: 'Sell', qty: 'Whole shares',
     price: 'Limit price (USD)', create: 'Create pending intent',
+    orderType: 'Price type', limitOrder: 'Limit', marketOrder: 'Market (current price)', marketPrice: 'at market',
+    marketRisk: 'Market orders have no price cap and fill at whatever price the broker gets, which can differ from the price you saw (slippage), more so for thin stocks, at the open or around news. Outside the regular session the order waits and fills at the next open.',
+    marketLiveRisk: 'Live market orders use real money immediately and the fill price cannot be locked in advance.',
     draftTitle: 'Intent awaiting approval', approving: 'Approving…',
     liveWarning: 'Live mode: submitted orders use real money.',
     approve: 'Approve and issue a one-time token',
@@ -151,7 +161,7 @@ const labels = {
     useSignal: 'Prefill from signal', entryRange: 'Entry range', stop: 'Stop', target: 'Target', score: 'Score',
     cancel: 'Cancel this intent', recent: 'Recent orders', refresh: 'Refresh orders', empty: 'No orders',
     status: 'Order status', filled: 'Filled', waiting: 'Working…',
-    invalid: 'Enter a valid symbol, whole-share quantity, and limit price.',
+    invalid: 'Enter a valid symbol and whole-share quantity, plus a limit price for limit orders.',
     submitted: 'Order submitted', brokerStatus: 'Broker status',
     uncertain: 'Submission was not confirmed. A retry needs a new approval.',
     accountScope: 'Broker orders are shown separately from the local portfolio ledger.', expiry: 'Day order · regular session',
@@ -222,6 +232,7 @@ export function TradingPanel() {
   const [side, setSide] = useState<Side>('buy');
   const [quantity, setQuantity] = useState('');
   const [priceValue, setPriceValue] = useState('');
+  const [orderType, setOrderType] = useState<OrderType>('limit');
   const [intent, setIntent] = useState<Intent | null>(restoredIntent);
   const [approval, setApproval] = useState<Approval | null>(null);
   const [signal, setSignal] = useState<Signal | null>(null);
@@ -398,8 +409,9 @@ export function TradingPanel() {
     event.preventDefault();
     const code = symbol.trim().toUpperCase();
     const shares = Number(quantity);
+    const isMarket = orderType === 'market';
     if (!tickerPattern.test(code) || !Number.isSafeInteger(shares) || shares <= 0
-      || !/^\d{1,10}(?:\.\d{1,2})?$/.test(priceValue) || Number(priceValue) <= 0) {
+      || (!isMarket && (!/^\d{1,10}(?:\.\d{1,2})?$/.test(priceValue) || Number(priceValue) <= 0))) {
       setError(t.invalid);
       return;
     }
@@ -408,7 +420,8 @@ export function TradingPanel() {
     setAcknowledged(false);
     try {
       const { data } = await apiClient.post<{ intent: Intent }>(path(mode, 'intents'), {
-        symbol: code, side, quantity: shares, limit_price: priceValue,
+        symbol: code, side, quantity: shares,
+        order_type: orderType, limit_price: isMarket ? null : priceValue,
         source: signal ? 'decision_signal' : 'manual',
         signal_ref: signal?.id ? String(signal.id) : null,
         signal_summary: signal ? {
@@ -437,7 +450,8 @@ export function TradingPanel() {
     setError('');
     try {
       const { data } = await apiClient.post<Approval>(path(mode, `intents/${intent.id}/approve`), {
-        symbol: intent.symbol, side: intent.side, quantity: intent.quantity, limit_price: intent.limit_price,
+        symbol: intent.symbol, side: intent.side, quantity: intent.quantity,
+        order_type: intent.order_type ?? 'limit', limit_price: intent.limit_price,
         acknowledgement: mode === 'live' ? LIVE_ACKNOWLEDGEMENT : PAPER_ACKNOWLEDGEMENT,
         live_ack: mode === 'live' ? 'live' : null,
       }, { timeout: 20000 });
@@ -577,7 +591,11 @@ export function TradingPanel() {
     const suggested = isSell
       ? (signal.targetPrice ?? signal.entryHigh ?? signal.entryLow)
       : (signal.entryHigh ?? signal.entryLow ?? signal.targetPrice);
-    if (Number.isFinite(Number(suggested))) setPriceValue(String(Number(suggested).toFixed(2)));
+    if (Number.isFinite(Number(suggested))) {
+      // A signal suggests a price, so prefill it as a limit order.
+      setOrderType('limit');
+      setPriceValue(String(Number(suggested).toFixed(2)));
+    }
   };
 
   const remaining = approval ? secondsLeft(approval, now) : 0;
@@ -650,14 +668,37 @@ export function TradingPanel() {
             </select></label>
             <label>{t.qty}<input required type="number" min="1" step="1" value={quantity} className={inputClass}
               onChange={(event) => setQuantity(event.target.value)} /></label>
-            <label>{t.price}<input required type="number" min="0.01" step="0.01" value={priceValue} className={inputClass}
-              onChange={(event) => setPriceValue(event.target.value)} /></label>
+            <fieldset className="col-span-2">
+              <legend>{t.orderType}</legend>
+              <div className="mt-1 flex gap-2" role="radiogroup" aria-label={t.orderType}>
+                {(['limit', 'market'] as const).map((value) => (
+                  <button key={value} type="button" role="radio" aria-checked={orderType === value}
+                    className={orderType === value ? 'btn-primary' : 'btn-secondary'}
+                    onClick={() => setOrderType(value)}>
+                    {value === 'limit' ? t.limitOrder : t.marketOrder}
+                  </button>
+                ))}
+              </div>
+            </fieldset>
+            {orderType === 'limit' ? (
+              <label className="col-span-2">{t.price}<input required type="number" min="0.01" step="0.01" value={priceValue} className={inputClass}
+                onChange={(event) => setPriceValue(event.target.value)} /></label>
+            ) : (
+              <p role="note" className="col-span-2 rounded-xl border border-amber-400/40 bg-amber-500/10 px-3 py-2 text-xs text-amber-100">
+                {t.marketRisk}{mode === 'live' ? ` ${t.marketLiveRisk}` : ''}
+              </p>
+            )}
             <button type="submit" className="btn-primary col-span-2" disabled={!configured}>{t.create}</button>
           </form>
         ) : (
           <div className="mt-4 space-y-3 rounded-xl border border-border p-4">
             <p className="text-sm text-secondary">{mode === 'live' ? t.liveAckHint : t.expiry}</p>
-            <p className="font-semibold">{intent.symbol} · {t[intent.side]} · {intent.quantity} · USD {intent.limit_price}</p>
+            <p className="font-semibold">{intent.symbol} · {t[intent.side]} · {intent.quantity} · {
+              intent.order_type === 'market' ? `${t.marketOrder} · ${t.marketPrice}` : `${t.limitOrder} USD ${intent.limit_price}`
+            }</p>
+            {intent.order_type === 'market' ? (
+              <p className="text-xs text-amber-200">{t.marketRisk}{mode === 'live' ? ` ${t.marketLiveRisk}` : ''}</p>
+            ) : null}
             <p className="text-xs text-secondary">{intent.source === 'decision_signal' ? t.signalTitle : t.draftTitle}</p>
             {!approval ? (
               <>
@@ -747,7 +788,7 @@ export function TradingPanel() {
               return (
                 <li key={order.id} className="py-3 text-sm">
                   <div className="flex flex-wrap items-center justify-between gap-2">
-                    <span className="font-medium">{order.symbol} · {t[order.side]} · {order.qty}{order.limit_price ? ` · USD ${order.limit_price}` : ''}</span>
+                    <span className="font-medium">{order.symbol} · {t[order.side]} · {order.qty}{order.limit_price ? ` · USD ${order.limit_price}` : order.type === 'market' ? ` · ${t.marketOrder}` : ''}</span>
                     <span className="text-secondary">{t.status} {order.status} · {t.filled} {order.filled_qty}
                       {order.filled_avg_price ? ` @ USD ${order.filled_avg_price}` : ''}</span>
                   </div>

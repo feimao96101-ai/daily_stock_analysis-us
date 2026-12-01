@@ -32,6 +32,7 @@ logger = logging.getLogger(__name__)
 MODES = ("paper", "live")
 SIDES = ("buy", "sell")
 SOURCES = ("manual", "decision_signal", "report")
+ORDER_TYPES = ("limit", "market")
 STATUSES = ("draft", "approved", "submitted", "cancelled")
 
 PAPER_ACKNOWLEDGEMENT = "I personally approve this order"
@@ -155,8 +156,29 @@ def _ensure_schema(connection: sqlite3.Connection, path: str) -> None:
             CREATE INDEX IF NOT EXISTS idx_trade_audit_intent ON trade_audit (intent_id, id DESC);
             """
         )
+        _add_column_if_missing(connection, "trade_intents", "order_type", "TEXT NOT NULL DEFAULT 'limit'")
+        _add_column_if_missing(connection, "trade_approvals", "echo_order_type", "TEXT NOT NULL DEFAULT 'limit'")
         connection.commit()
     _schema_ready.add(path)
+
+
+def _add_column_if_missing(connection: sqlite3.Connection, table: str, column: str, ddl: str) -> None:
+    """Additive migration for ledgers created before market orders existed (old rows stay limit)."""
+    columns = {row[1] for row in connection.execute(f"PRAGMA table_info({table})").fetchall()}
+    if column not in columns:
+        connection.execute(f"ALTER TABLE {table} ADD COLUMN {column} {ddl}")
+
+
+def _normalize_order(order_type: Any, limit_price: Any) -> tuple[str, Optional[str]]:
+    """Limit orders need a price; market orders must not carry one."""
+    kind = str(order_type or "limit").strip().lower()
+    if kind not in ORDER_TYPES:
+        raise ApprovalError("invalid_order_type", "Order type must be limit or market.")
+    if kind == "market":
+        if limit_price not in (None, ""):
+            raise ApprovalError("invalid_price", "Market orders must not carry a limit price.")
+        return kind, None
+    return kind, _normalize_price(limit_price)
 
 
 def _token_hash(token: str) -> str:
@@ -196,7 +218,8 @@ def _intent_row(row: sqlite3.Row) -> dict[str, Any]:
         "symbol": row["symbol"],
         "side": row["side"],
         "quantity": row["quantity"],
-        "limit_price": row["limit_price"],
+        "order_type": row["order_type"] or "limit",
+        "limit_price": row["limit_price"] or None,
         "client_order_id": row["client_order_id"],
         "source": row["source"],
         "signal_ref": row["signal_ref"],
@@ -238,7 +261,8 @@ def create_intent(
     symbol: Any,
     side: str,
     quantity: Any,
-    limit_price: Any,
+    limit_price: Any = None,
+    order_type: str = "limit",
     source: str = "manual",
     signal_ref: Optional[str] = None,
     signal_summary: Optional[dict[str, Any]] = None,
@@ -259,17 +283,19 @@ def create_intent(
         raise ApprovalError("invalid_quantity", "Quantity must be a positive whole number of shares.")
 
     normalized_symbol = _normalize_symbol(symbol)
-    normalized_price = _normalize_price(limit_price)
+    normalized_type, normalized_price = _normalize_order(order_type, limit_price)
     intent_id = secrets.token_hex(16)
     client_order_id = secrets.token_urlsafe(32)
     now = _utc_now()
 
     with _db_lock, closing(_prepared_connection()) as connection:
         connection.execute(
-            "INSERT INTO trade_intents (id, mode, symbol, side, quantity, limit_price, client_order_id, source, "
-            "signal_ref, signal_summary, note, status, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'draft', ?, ?)",
+            "INSERT INTO trade_intents (id, mode, symbol, side, quantity, order_type, limit_price, client_order_id, source, "
+            "signal_ref, signal_summary, note, status, created_at, updated_at) "
+            "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'draft', ?, ?)",
             (
-                intent_id, mode, normalized_symbol, side, shares, normalized_price, client_order_id, source,
+                intent_id, mode, normalized_symbol, side, shares, normalized_type,
+                normalized_price or "", client_order_id, source,
                 signal_ref, json.dumps(signal_summary, ensure_ascii=False) if signal_summary else None,
                 note.strip() if note else None, _iso(now), _iso(now),
             ),
@@ -277,7 +303,7 @@ def create_intent(
         _record_audit(
             connection, intent_id=intent_id, action="intent_created", mode=mode,
             symbol=normalized_symbol, side=side, quantity=shares, limit_price=normalized_price,
-            detail={"source": source, "signal_ref": signal_ref},
+            detail={"source": source, "signal_ref": signal_ref, "order_type": normalized_type},
         )
         connection.commit()
         row = connection.execute("SELECT * FROM trade_intents WHERE id = ?", (intent_id,)).fetchone()
@@ -317,8 +343,9 @@ def approve_intent(
     symbol: Any,
     side: str,
     quantity: Any,
-    limit_price: Any,
-    acknowledgement: str,
+    limit_price: Any = None,
+    acknowledgement: str = "",
+    order_type: str = "limit",
     live_ack: Optional[str] = None,
     actor: str = "local_user",
 ) -> dict[str, Any]:
@@ -332,7 +359,7 @@ def approve_intent(
         raise ApprovalError("cancelled", "This intent was cancelled.", status=409)
 
     echo_symbol = _normalize_symbol(symbol)
-    echo_price = _normalize_price(limit_price)
+    echo_type, echo_price = _normalize_order(order_type, limit_price)
     try:
         echo_quantity = int(quantity)
     except (TypeError, ValueError):
@@ -342,6 +369,7 @@ def approve_intent(
         echo_symbol != intent["symbol"]
         or side != intent["side"]
         or echo_quantity != intent["quantity"]
+        or echo_type != intent["order_type"]
         or echo_price != intent["limit_price"]
     ):
         raise ApprovalError(
@@ -359,15 +387,16 @@ def approve_intent(
     with _db_lock, closing(_prepared_connection()) as connection:
         connection.execute(
             "INSERT INTO trade_approvals (id, intent_id, token_hash, issued_at, expires_at, echo_symbol, echo_side, "
-            "echo_quantity, echo_limit_price, acknowledgement, actor) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+            "echo_quantity, echo_limit_price, echo_order_type, acknowledgement, actor) "
+            "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
             (approval_id, intent_id, _token_hash(token), _iso(now), _iso(now + timedelta(seconds=ttl)),
-             echo_symbol, side, echo_quantity, echo_price, expected_ack, actor),
+             echo_symbol, side, echo_quantity, echo_price or "", echo_type, expected_ack, actor),
         )
         connection.execute("UPDATE trade_intents SET status = 'approved', updated_at = ? WHERE id = ?", (_iso(now), intent_id))
         _record_audit(
             connection, intent_id=intent_id, action="approved", mode=mode, symbol=echo_symbol,
             side=side, quantity=echo_quantity, limit_price=echo_price,
-            detail={"ttl_seconds": ttl, "approval_id": approval_id},
+            detail={"ttl_seconds": ttl, "approval_id": approval_id, "order_type": echo_type},
         )
         connection.commit()
 
@@ -495,7 +524,7 @@ def mark_submitted(intent_id: str, broker_order_id: Optional[str]) -> dict[str, 
         if row is not None:
             _record_audit(
                 connection, intent_id=intent_id, action="order_submitted", mode=row["mode"], symbol=row["symbol"],
-                side=row["side"], quantity=row["quantity"], limit_price=row["limit_price"],
+                side=row["side"], quantity=row["quantity"], limit_price=row["limit_price"] or None,
                 detail={"broker_order_id": broker_order_id},
             )
         connection.commit()

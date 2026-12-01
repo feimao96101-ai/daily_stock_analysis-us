@@ -29,6 +29,7 @@ class HardFilterConfig:
     require_ma_bullish: bool = False
     require_price_above_ma20: bool = False
     signal_score_min: int | None = None
+    composite_score_min: int | None = None
     macd_status_whitelist: list[str] | None = None
     rsi_status_whitelist: list[str] | None = None
     breakout_20d_pct_min: float | None = None
@@ -151,6 +152,7 @@ class Pick:
     board_heat_summary: str = ""
     change_60d: float | None = None
     signal_score: float | None = None
+    composite_score: int | None = None
     ma_bullish: bool | None = None
     price_above_ma20: bool | None = None
     macd_status: str = ""

@@ -9,6 +9,7 @@ from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timedelta, timezone
 import hashlib
 import json
+import logging
 import os
 from pathlib import Path
 import threading
@@ -17,6 +18,8 @@ from typing import Callable
 
 import pandas as pd
 import requests
+
+logger = logging.getLogger(__name__)
 
 from data_provider.baostock_fetcher import (
     BAOSTOCK_SESSION_LOCK,
@@ -53,6 +56,7 @@ _DAILY_FEATURE_DEFAULTS = {
     "rsi_status": "",
     "rsi14": pd.NA,
     "signal_score": pd.NA,
+    "composite_score": pd.NA,
     "prev_high_20d": pd.NA,
     "range_20d_pct": pd.NA,
     "breakout_20d_pct": pd.NA,
@@ -1146,6 +1150,7 @@ def compute_daily_features(hist: pd.DataFrame) -> dict[str, object]:
         "rsi_status": rsi_status,
         "rsi14": None if rsi_value is None else round(float(rsi_value), 4),
         "signal_score": round(float(signal_score), 4),
+        "composite_score": _compute_composite_score(df),
         **shape,
         **quality,
     }
@@ -1419,6 +1424,24 @@ def _classify_rsi(value: float | None) -> str:
     if value >= 70:
         return "overbought"
     return "neutral"
+
+
+def _compute_composite_score(df: pd.DataFrame) -> int | None:
+    """DSA report 综合分 (StockTrendAnalyzer.signal_score, 0-100); None when bars are insufficient."""
+    if len(df) < 20:
+        return None
+    from src.stock_analyzer import StockTrendAnalyzer
+
+    frame = df.copy()
+    if "date" not in frame.columns:
+        frame = frame.reset_index().rename(columns={"index": "date"})
+    if "volume" not in frame.columns:
+        frame["volume"] = 0.0
+    try:
+        return int(StockTrendAnalyzer().analyze(frame, "screening").signal_score)
+    except Exception as exc:  # noqa: BLE001 - one candidate must not break enrichment
+        logger.warning("Composite score failed for screening candidate: %s", exc)
+        return None
 
 
 def _compute_signal_score(

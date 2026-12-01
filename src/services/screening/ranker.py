@@ -430,6 +430,7 @@ def _candidate_detail(p: Pick, *, detail: str) -> str:
         f"board_heat_observations={p.board_heat_observations}, "
         f"board_heat_state={p.board_heat_state or 'unknown'}, "
         f"change_60d={p.change_60d}, signal_score={p.signal_score}, "
+        f"composite_score={p.composite_score}, "
         f"macd={p.macd_status}, rsi={p.rsi_status}, "
         f"breakout_20d_pct={p.breakout_20d_pct}, range_20d_pct={p.range_20d_pct}, "
         f"volume_ratio_20d={p.volume_ratio_20d}, body_pct={p.body_pct}, "

@@ -1935,7 +1935,7 @@ def _call_screening_screen(
             strategy,
             market=market,
             max_output=max_results,
-            use_llm=market != "us",
+            use_llm=True,
             selection_seed=selection_seed,
             context=pipeline_context,
             config=pipeline_config,

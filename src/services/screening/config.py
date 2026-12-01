@@ -187,7 +187,7 @@ class Config:
     llm_min_coverage: float = 0.60
     llm_context_max_chars: int = 4000
     llm_timeout_sec: float = 60.0
-    llm_max_tokens: int = 2048
+    llm_max_tokens: int = 8192
 
     # Snapshot data source priority
     snapshot_source_priority: list[str] = field(
@@ -322,7 +322,7 @@ class Config:
             llm_min_coverage=_parse_float_env("LLM_MIN_COVERAGE", 0.60),
             llm_context_max_chars=max(500, _parse_int_env("LLM_CONTEXT_MAX_CHARS", 4000)),
             llm_timeout_sec=max(1.0, _parse_float_env("LLM_TIMEOUT_SEC", 60.0)),
-            llm_max_tokens=max(1, _parse_int_env("LLM_MAX_TOKENS", 2048)),
+            llm_max_tokens=max(1, _parse_int_env("LLM_MAX_TOKENS", 8192)),
             snapshot_source_priority=_resolve_snapshot_source_priority(),
             fallback_snapshot_path=fallback_snapshot_path,
             snapshot_cache_ttl_seconds=max(

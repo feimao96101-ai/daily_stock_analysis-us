@@ -18,6 +18,7 @@ _DAILY_FILTER_DEFAULTS = {
     "require_ma_bullish": False,
     "require_price_above_ma20": False,
     "signal_score_min": None,
+    "composite_score_min": None,
     "macd_status_whitelist": None,
     "rsi_status_whitelist": None,
     "breakout_20d_pct_min": None,
@@ -80,6 +81,7 @@ def apply_hard_filters(df: pd.DataFrame, filters: HardFilterConfig) -> pd.DataFr
     mask = _filter_bool_true(result, mask, "ma_bullish", filters.require_ma_bullish)
     mask = _filter_bool_true(result, mask, "price_above_ma20", filters.require_price_above_ma20)
     mask = _filter_min(result, mask, ["signal_score"], filters.signal_score_min)
+    mask = _filter_min(result, mask, ["composite_score"], filters.composite_score_min)
     mask = _filter_in(result, mask, "macd_status", filters.macd_status_whitelist)
     mask = _filter_in(result, mask, "rsi_status", filters.rsi_status_whitelist)
     mask = _filter_min(result, mask, ["breakout_20d_pct"], filters.breakout_20d_pct_min)
@@ -249,6 +251,7 @@ def hard_filter_rejection_summary(
         record("require_price_above_ma20", _filter_bool_true(df, mask, "price_above_ma20", True))
 
     record_min("signal_score_min", ["signal_score"], filters.signal_score_min)
+    record_min("composite_score_min", ["composite_score"], filters.composite_score_min)
     if filters.macd_status_whitelist:
         record("macd_status_whitelist", _filter_in(df, mask, "macd_status", filters.macd_status_whitelist))
     if filters.rsi_status_whitelist:
@@ -349,6 +352,7 @@ def hard_filter_waterfall(
         record("require_price_above_ma20", _filter_bool_true(df, mask, "price_above_ma20", True), ["price_above_ma20"])
 
     record_min("signal_score_min", ["signal_score"], filters.signal_score_min)
+    record_min("composite_score_min", ["composite_score"], filters.composite_score_min)
     if filters.macd_status_whitelist:
         record("macd_status_whitelist", _filter_in(df, mask, "macd_status", filters.macd_status_whitelist), ["macd_status"])
     if filters.rsi_status_whitelist:
@@ -382,6 +386,7 @@ def requires_daily_features(filters: HardFilterConfig) -> bool:
         filters.require_ma_bullish,
         filters.require_price_above_ma20,
         filters.signal_score_min is not None,
+        filters.composite_score_min is not None,
         bool(filters.macd_status_whitelist),
         bool(filters.rsi_status_whitelist),
         filters.breakout_20d_pct_min is not None,

@@ -633,6 +633,7 @@ def _df_to_picks(df: pd.DataFrame) -> list[Pick]:
             board_heat_summary=_safe_text(row.get("board_heat_summary")),
             change_60d=_safe_float(row.get("change_60d")),
             signal_score=_safe_float(row.get("signal_score")),
+            composite_score=_safe_int(row.get("composite_score")),
             ma_bullish=_safe_bool(row.get("ma_bullish")),
             price_above_ma20=_safe_bool(row.get("price_above_ma20")),
             macd_status=str(row.get("macd_status", "") or ""),

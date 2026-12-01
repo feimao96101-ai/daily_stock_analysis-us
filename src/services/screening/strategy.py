@@ -954,6 +954,7 @@ def _required_daily_fields(filters_config: HardFilterConfig) -> list[str]:
         ("ma_bullish", filters_config.require_ma_bullish),
         ("price_above_ma20", filters_config.require_price_above_ma20),
         ("signal_score", filters_config.signal_score_min is not None),
+        ("composite_score", filters_config.composite_score_min is not None),
         ("macd_status", bool(filters_config.macd_status_whitelist)),
         ("rsi_status", bool(filters_config.rsi_status_whitelist)),
         (

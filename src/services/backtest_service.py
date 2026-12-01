@@ -35,6 +35,20 @@ from src.utils.data_processing import parse_json_field
 logger = logging.getLogger(__name__)
 
 
+
+def _configured_neutral_band_pct() -> Optional[float]:
+    """Neutral band (%) used to judge wait/flat advice, for display next to accuracy."""
+    try:
+        return float(getattr(get_config(), "backtest_neutral_band_pct", 2.0))
+    except (TypeError, ValueError):
+        return None
+
+
+def _dict_or_none(container: Any, key: str) -> Optional[Dict[str, Any]]:
+    value = container.get(key) if isinstance(container, dict) else None
+    return value if isinstance(value, dict) else None
+
+
 class BacktestService:
     """Service layer to run and query backtests."""
 
@@ -937,6 +951,7 @@ class BacktestService:
                 code=OVERALL_SENTINEL_CODE,
                 eval_window_days=eval_window_days,
                 engine_version=engine_version,
+                neutral_band_pct=_configured_neutral_band_pct(),
             )
             overall_summary = self._build_summary_model(overall_data)
             self.repo.upsert_summary(overall_summary)
@@ -962,6 +977,7 @@ class BacktestService:
                     code=normalized_code,
                     eval_window_days=eval_window_days,
                     engine_version=engine_version,
+                    neutral_band_pct=_configured_neutral_band_pct(),
                 )
                 summary = self._build_summary_model(data)
                 self.repo.upsert_summary(summary)
@@ -1091,6 +1107,8 @@ class BacktestService:
             "advice_breakdown": advice_breakdown if isinstance(advice_breakdown, dict) else {},
             "diagnostics": diagnostics if isinstance(diagnostics, dict) else {},
             "quant_metrics": quant_metrics if isinstance(quant_metrics, dict) else None,
+            "position_only": _dict_or_none(diagnostics, "position_only"),
+            "direction_breakdown": _dict_or_none(diagnostics, "direction_breakdown"),
         }
 
     @staticmethod
@@ -1182,6 +1200,7 @@ class BacktestService:
             code=code,
             eval_window_days=summary_window_days,
             engine_version=engine_version,
+            neutral_band_pct=_configured_neutral_band_pct(),
         )
         diagnostics = summary.get("diagnostics")
         if not isinstance(diagnostics, dict):

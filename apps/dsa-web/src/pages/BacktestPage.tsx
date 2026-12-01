@@ -200,15 +200,111 @@ function phaseBreakdownText(metrics: PerformanceMetrics, language: UiLanguage): 
 
 // ============ Performance Card ============
 
+type PerformanceView = 'all' | 'position';
+
+function ratio(value?: number | null): string {
+  if (value == null) return '--';
+  return value.toFixed(2);
+}
+
+const DirectionAccuracyNote: React.FC<{ metrics: PerformanceMetrics; text: BacktestText }> = ({ metrics, text }) => {
+  const breakdown = metrics.directionBreakdown;
+  if (!breakdown) return null;
+  const band = breakdown.neutralBandPct;
+  return (
+    <div className="mb-2 space-y-1 text-[11px] leading-4 text-muted-text" data-testid="backtest-direction-note">
+      <p>
+        {formatUiText(text.waitRuleNote, {
+          band: band != null ? String(band) : '--',
+          waitHits: Number(breakdown.waitHitCount ?? 0),
+          share: pct(breakdown.waitShareOfHitsPct),
+        })}
+      </p>
+      <p>
+        <span className="text-secondary-text">{text.accuracyExWait}: </span>
+        <span className="font-mono text-foreground">{pct(breakdown.accuracyExWaitPct)}</span>
+        {' '}
+        {formatUiText(text.accuracyExWaitDetail, {
+          hits: Number(breakdown.directionalHitCount ?? 0),
+          evaluated: Number(breakdown.directionalEvaluatedCount ?? 0),
+          neutral: Number(breakdown.directionalNeutralCount ?? 0),
+        })}
+      </p>
+    </div>
+  );
+};
+
+const PositionOnlyMetrics: React.FC<{ metrics: PerformanceMetrics; text: BacktestText }> = ({ metrics, text }) => {
+  const po = metrics.positionOnly;
+  if (!po) {
+    return <p className="py-2 text-xs text-muted-text">{text.positionOnlyUnavailable}</p>;
+  }
+  if (!po.sampleCount) {
+    return <p className="py-2 text-xs text-muted-text">{text.positionOnlyEmpty}</p>;
+  }
+  const independent = Number(po.independentSampleCount ?? 0);
+  const minSamples = Number(po.minIndependentSamples ?? 30);
+  return (
+    <div data-testid="backtest-position-only">
+      {independent < minSamples ? (
+        <div
+          role="alert"
+          className="mb-2 rounded-lg border border-warning/40 bg-warning/10 px-2.5 py-1.5 text-[11px] leading-4 text-warning"
+        >
+          {formatUiText(text.insufficientSamples, { count: independent, min: minSamples })}
+        </div>
+      ) : null}
+      <MetricRow label={text.positionSamples} value={String(Number(po.sampleCount ?? 0))} />
+      <MetricRow label={text.independentSamples} value={String(independent)} accent />
+      <MetricRow label={text.positionWinRate} value={pct(po.winRatePct)} accent />
+      <MetricRow label={text.positionAvgReturn} value={pct(po.avgReturnPct)} />
+      <MetricRow label={text.profitFactor} value={ratio(po.profitFactor)} />
+      <div className="flex items-center justify-between pt-1">
+        <span className="text-xs text-muted-text">{text.outcomeSummary}</span>
+        <span className="text-xs font-mono">
+          <span className="text-success">{Number(po.winCount ?? 0)}</span>
+          {' / '}
+          <span className="text-danger">{Number(po.lossCount ?? 0)}</span>
+          {' / '}
+          <span className="text-warning">{Number(po.flatCount ?? 0)}</span>
+        </span>
+      </div>
+    </div>
+  );
+};
+
 const PerformanceCard: React.FC<{ metrics: PerformanceMetrics; title: string; language: UiLanguage }> = ({ metrics, title, language }) => {
   const text = BACKTEST_TEXT[language];
   const phaseText = phaseBreakdownText(metrics, language);
+  const [view, setView] = useState<PerformanceView>('all');
   return (
     <Card variant="gradient" padding="md" className="animate-fade-in">
-      <div className="mb-3">
+      <div className="mb-3 space-y-2">
         <span className="label-uppercase">{title}</span>
+        <div className="flex gap-1" role="group" aria-label={text.metricsViewLabel}>
+          {(['all', 'position'] as PerformanceView[]).map((mode) => (
+            <button
+              key={mode}
+              type="button"
+              aria-pressed={view === mode}
+              onClick={() => setView(mode)}
+              className={`whitespace-nowrap rounded-md border px-2 py-0.5 text-[11px] transition-colors ${
+                view === mode
+                  ? 'border-primary/70 bg-primary/10 text-foreground'
+                  : 'border-border/60 text-secondary-text hover:border-primary/40 hover:text-foreground'
+              }`}
+            >
+              {mode === 'all' ? text.viewAllSamples : text.viewPositionOnly}
+            </button>
+          ))}
+        </div>
       </div>
+      {view === 'position' ? (
+        <PositionOnlyMetrics metrics={metrics} text={text} />
+      ) : (
+      <>
       <MetricRow label={text.directionAccuracy} value={pct(metrics.directionAccuracyPct)} accent />
+      <DirectionAccuracyNote metrics={metrics} text={text} />
       <MetricRow label={text.winRate} value={pct(metrics.winRatePct)} accent />
       <MetricRow label={text.avgSimulatedReturn} value={pct(metrics.avgSimulatedReturnPct)} />
       <MetricRow label={text.avgStockReturn} value={pct(metrics.avgStockReturnPct)} />
@@ -231,6 +327,8 @@ const PerformanceCard: React.FC<{ metrics: PerformanceMetrics; title: string; la
           <span className="text-warning">{metrics.neutralCount}</span>
         </span>
       </div>
+      </>
+      )}
       {phaseText ? (
         <div className="mt-3 border-t border-white/10 pt-2 text-xs text-muted-text">
           {formatUiText(text.phaseDistribution, { text: phaseText })}

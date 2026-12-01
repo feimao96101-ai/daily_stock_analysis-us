@@ -132,6 +132,54 @@ describe('BacktestPage', () => {
     expect(screen.getByText('平均模拟收益')).toBeInTheDocument();
   });
 
+  it('explains the wait rule and switches to the position-only view with a small-sample warning', async () => {
+    // Shaped like the real 1-day summary: 87% accuracy driven by wait/flat hits.
+    mockGetOverallPerformance.mockResolvedValue(toCamelCase<PerformanceMetrics>({
+      ...{
+        scope: 'overall', eval_window_days: 1, engine_version: 'v1.1', total_evaluations: 119,
+        completed_count: 118, insufficient_count: 1, long_count: 7, cash_count: 111, win_count: 94,
+        loss_count: 14, neutral_count: 10, direction_accuracy_pct: 87.04, win_rate_pct: 87.04,
+        advice_breakdown: {}, diagnostics: {},
+      },
+      position_only: {
+        sample_count: 7, return_sample_count: 7, independent_sample_count: 3, min_independent_samples: 30,
+        statistically_meaningful: false, win_count: 3, loss_count: 4, flat_count: 0,
+        win_rate_pct: 42.86, avg_return_pct: -0.21, profit_factor: 0.7,
+      },
+      direction_breakdown: {
+        neutral_band_pct: 2, wait_count: 105, wait_hit_count: 91, wait_miss_count: 14,
+        wait_share_of_hits_pct: 96.81, directional_count: 13, directional_evaluated_count: 3,
+        directional_hit_count: 3, directional_neutral_count: 10, accuracy_ex_wait_pct: 100,
+      },
+    }));
+    render(<BacktestPage />);
+
+    const note = await screen.findByTestId('backtest-direction-note');
+    expect(note).toHaveTextContent('观望 = 次日涨跌在 ±2% 以内即算命中；91 笔命中来自观望（占 96.8%）');
+    expect(note).toHaveTextContent('剔除观望后方向准确率');
+    expect(note).toHaveTextContent('3/3，另有 10 笔落在中性区间未计');
+
+    const positionButton = screen.getByRole('button', { name: '仅持仓' });
+    expect(positionButton).toHaveAttribute('aria-pressed', 'false');
+    fireEvent.click(positionButton);
+    expect(positionButton).toHaveAttribute('aria-pressed', 'true');
+
+    const panel = screen.getByTestId('backtest-position-only');
+    expect(within(panel).getByRole('alert')).toHaveTextContent('独立样本 3 个，少于 30 个：样本不足，无统计意义');
+    expect(within(panel).getByText('持仓笔数').nextSibling).toHaveTextContent('7');
+    expect(within(panel).getByText('独立样本数').nextSibling).toHaveTextContent('3');
+    expect(within(panel).getByText('胜率（按收益正负）').nextSibling).toHaveTextContent('42.9%');
+    expect(within(panel).getByText('每笔平均收益').nextSibling).toHaveTextContent('-0.2%');
+    expect(within(panel).getByText('获利因子').nextSibling).toHaveTextContent('0.70');
+    expect(screen.queryByTestId('backtest-direction-note')).not.toBeInTheDocument();
+  });
+
+  it('shows a rerun hint in the position-only view for summaries without the new fields', async () => {
+    render(<BacktestPage />);
+    fireEvent.click(await screen.findByRole('button', { name: '仅持仓' }));
+    expect(screen.getByText('该汇总生成于旧版本，重新运行回测后显示')).toBeInTheDocument();
+  });
+
   it('falls back to the taxonomy label when backtest actionLabel is missing', async () => {
     mockGetResults.mockResolvedValueOnce({
       total: 1,

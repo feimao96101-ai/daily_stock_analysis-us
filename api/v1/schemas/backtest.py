@@ -112,3 +112,8 @@ class PerformanceMetrics(BaseModel):
     advice_breakdown: Dict[str, Any] = Field(default_factory=dict)
     diagnostics: Dict[str, Any] = Field(default_factory=dict)
     quant_metrics: Optional[Dict[str, Any]] = None
+    # Position-only view (advice that actually held a long position) and the split of
+    # direction accuracy into wait/flat hits vs directional calls. None on summaries
+    # computed before these fields existed.
+    position_only: Optional[Dict[str, Any]] = None
+    direction_breakdown: Optional[Dict[str, Any]] = None

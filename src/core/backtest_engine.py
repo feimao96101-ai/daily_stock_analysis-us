@@ -375,6 +375,7 @@ class BacktestEngine:
         code: Optional[str],
         eval_window_days: int,
         engine_version: str,
+        neutral_band_pct: Optional[float] = None,
     ) -> Dict[str, Any]:
         """Aggregate BacktestResult rows into summary metrics."""
         results_list = list(results)
@@ -456,6 +457,11 @@ class BacktestEngine:
         diagnostics = cls._compute_diagnostics(results_list)
         quant_metrics = cls._compute_quant_metrics(completed, eval_window_days=int(eval_window_days))
         diagnostics["quant_metrics"] = quant_metrics
+        position_only = cls._compute_position_only_metrics(completed)
+        direction_breakdown = cls._compute_direction_breakdown(completed, neutral_band_pct=neutral_band_pct)
+        # Persisted summaries only keep diagnostics_json, so store both views there as well.
+        diagnostics["position_only"] = position_only
+        diagnostics["direction_breakdown"] = direction_breakdown
 
         return {
             "scope": scope,
@@ -482,6 +488,81 @@ class BacktestEngine:
             "advice_breakdown": advice_breakdown,
             "diagnostics": diagnostics,
             "quant_metrics": quant_metrics,
+            "position_only": position_only,
+            "direction_breakdown": direction_breakdown,
+        }
+
+    # Independent samples below this count are flagged as statistically meaningless.
+    MIN_INDEPENDENT_SAMPLES = 30
+
+    @staticmethod
+    def _independent_sample_key(row: BacktestResultLike) -> tuple:
+        """Identify the evaluated price path of a row.
+
+        The start bar date is not stored on results; repeated analyses of the same stock that
+        resolve to the same start bar share code, window, start close and window-end close, so
+        that tuple is used as the de-duplication key.
+        """
+        return (
+            str(getattr(row, "code", "") or "").upper(),
+            getattr(row, "eval_window_days", None),
+            getattr(row, "start_price", None),
+            getattr(row, "end_close", None),
+        )
+
+    @classmethod
+    def _compute_position_only_metrics(cls, completed: List[BacktestResultLike]) -> Dict[str, Any]:
+        """Metrics over rows where the advice actually took a (long) position."""
+        rows = [r for r in completed if (r.position_recommendation or "") == "long"]
+        returns: List[float] = []
+        for r in rows:
+            value = cls._finite_optional_float(getattr(r, "simulated_return_pct", None))
+            if value is not None:
+                returns.append(value)
+        independent = len({cls._independent_sample_key(r) for r in rows})
+        wins = [v for v in returns if v > 0]
+        losses = [v for v in returns if v < 0]
+        gross_loss = abs(sum(losses))
+        return {
+            "sample_count": len(rows),
+            "return_sample_count": len(returns),
+            "independent_sample_count": independent,
+            "min_independent_samples": cls.MIN_INDEPENDENT_SAMPLES,
+            "statistically_meaningful": independent >= cls.MIN_INDEPENDENT_SAMPLES,
+            "win_count": len(wins),
+            "loss_count": len(losses),
+            "flat_count": len(returns) - len(wins) - len(losses),
+            "win_rate_pct": round(len(wins) / len(returns) * 100, 2) if returns else None,
+            "avg_return_pct": round(sum(returns) / len(returns), 2) if returns else None,
+            "profit_factor": round(sum(wins) / gross_loss, 2) if gross_loss > 1e-9 else None,
+        }
+
+    @classmethod
+    def _compute_direction_breakdown(
+        cls,
+        completed: List[BacktestResultLike],
+        *,
+        neutral_band_pct: Optional[float],
+    ) -> Dict[str, Any]:
+        """Split direction accuracy into the wait/flat part and the directional part."""
+        wait_rows = [r for r in completed if (getattr(r, "direction_expected", None) or "") == "flat"]
+        directional = [r for r in completed if (getattr(r, "direction_expected", None) or "") != "flat"]
+        wait_hits = sum(1 for r in wait_rows if r.direction_correct is True)
+        wait_misses = sum(1 for r in wait_rows if r.direction_correct is False)
+        dir_den = sum(1 for r in directional if r.direction_correct is not None)
+        dir_num = sum(1 for r in directional if r.direction_correct is True)
+        total_hits = wait_hits + dir_num
+        return {
+            "neutral_band_pct": float(neutral_band_pct) if neutral_band_pct is not None else None,
+            "wait_count": len(wait_rows),
+            "wait_hit_count": wait_hits,
+            "wait_miss_count": wait_misses,
+            "wait_share_of_hits_pct": round(wait_hits / total_hits * 100, 2) if total_hits else None,
+            "directional_count": len(directional),
+            "directional_evaluated_count": dir_den,
+            "directional_hit_count": dir_num,
+            "directional_neutral_count": len(directional) - dir_den,
+            "accuracy_ex_wait_pct": round(dir_num / dir_den * 100, 2) if dir_den else None,
         }
 
     @staticmethod
@@ -858,6 +939,20 @@ class BacktestEngine:
         return (sort_date, sort_hist_id, sort_code, idx)
 
     @staticmethod
+    def _quant_row_date(row: BacktestResultLike) -> Optional[date]:
+        raw_date = getattr(row, "analysis_date", None)
+        if isinstance(raw_date, datetime):
+            return raw_date.date()
+        if isinstance(raw_date, date):
+            return raw_date
+        if isinstance(raw_date, str) and raw_date.strip():
+            try:
+                return date.fromisoformat(raw_date.strip()[:10])
+            except ValueError:
+                return None
+        return None
+
+    @staticmethod
     def _quant_streak_counts(returns: List[float]) -> tuple[int, int]:
         max_wins = 0
         max_losses = 0
@@ -912,9 +1007,20 @@ class BacktestEngine:
             trade_ret = cls._finite_optional_float(getattr(row, "simulated_return_pct", None))
             if trade_ret is None:
                 continue
+            # Every evaluated row (cash included) still counts toward the period covered,
+            # which the Calmar annualisation uses.
+            span_date = cls._quant_row_date(row)
+            if span_date is not None:
+                if first_valid_date is None or span_date < first_valid_date:
+                    first_valid_date = span_date
+                if last_valid_date is None or span_date > last_valid_date:
+                    last_valid_date = span_date
+            # Only rows that actually held a position enter the return statistics; wait/cash
+            # rows (simulated return 0) used to dilute expectancy and Sharpe.
+            if (getattr(row, "position_recommendation", None) or "") != "long":
+                continue
 
-            if (getattr(row, "position_recommendation", None) or "") == "long":
-                active_trade_count += 1
+            active_trade_count += 1
 
             ordered_returns.append(trade_ret)
             step_factor = max(0.0, 1.0 + trade_ret / 100.0)

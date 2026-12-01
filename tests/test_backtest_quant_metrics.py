@@ -94,21 +94,23 @@ class BacktestQuantMetricsTestCase(unittest.TestCase):
         qm = summary["quant_metrics"]
         self.assertIsNotNone(qm)
         self.assertEqual(qm, summary["diagnostics"]["quant_metrics"])
-        self.assertEqual(qm["sample_count"], 4)
+        # Only the three long rows enter the return statistics; the cash row does not dilute them.
+        self.assertEqual(qm["sample_count"], 3)
         self.assertEqual(qm["active_trade_count"], 3)
         self.assertEqual(qm["profit_factor"], 5.0)
         self.assertEqual(qm["avg_win_pct"], 12.5)
         self.assertEqual(qm["avg_loss_pct"], -5.0)
         self.assertEqual(qm["payoff_ratio"], 2.5)
-        self.assertEqual(qm["expectancy_pct"], 5.0)
-        # (1.10) * (0.95) * (1.15) * (1.0) - 1 = 0.20174999999999987 -> 20.17%
+        # (10 - 5 + 15) / 3 long trades
+        self.assertEqual(qm["expectancy_pct"], 6.67)
+        # (1.10) * (0.95) * (1.15) - 1 = 0.20174999999999987 -> 20.17%
         self.assertEqual(qm["cumulative_return_pct"], 20.17)
         self.assertEqual(qm["max_drawdown_pct"], 5.0)
         self.assertIsNotNone(qm["sharpe_ratio"])
         self.assertGreater(qm["sharpe_ratio"], 0.0)
         self.assertIsNotNone(qm["sortino_ratio"])
         self.assertGreater(qm["sortino_ratio"], 0.0)
-        # 130 calendar days -> CAGR = ((1.20175 ** (365.25 / 130)) - 1) * 100 / 5.0 = 13.52
+        # 130 calendar days (the cash row still counts toward the covered period) -> CAGR = ((1.20175 ** (365.25 / 130)) - 1) * 100 / 5.0 = 13.52
         self.assertEqual(qm["calmar_ratio"], 13.52)
         self.assertEqual(qm["best_trade_pct"], 15.0)
         self.assertEqual(qm["worst_trade_pct"], -5.0)
@@ -122,7 +124,6 @@ class BacktestQuantMetricsTestCase(unittest.TestCase):
             "2025-11-02",
             "2025-12-05",
             "2026-02-10",
-            "2026-03-12",
         ])
 
     def test_edge_cases_all_wins_constant_empty_and_curve_cap(self) -> None:
@@ -208,6 +209,13 @@ class BacktestQuantMetricsTestCase(unittest.TestCase):
         self.assertIsNotNone(hydrated["quant_metrics"])
         schema_obj = PerformanceMetrics(**hydrated)
         self.assertEqual(schema_obj.quant_metrics["profit_factor"], 2.67)
+        # The position-only view and the accuracy split survive persistence and the API schema.
+        self.assertEqual(schema_obj.position_only["sample_count"], 2)
+        self.assertEqual(schema_obj.position_only["independent_sample_count"], 1)
+        self.assertIsNotNone(schema_obj.direction_breakdown)
+        # Summaries persisted before these fields existed expose None, not an error.
+        self.assertIsNone(legacy_schema.position_only)
+        self.assertIsNone(legacy_schema.direction_breakdown)
 
     def test_50_trade_equity_curve_window_starts_at_index_11(self) -> None:
         base_day = date(2026, 1, 1)
@@ -386,9 +394,11 @@ class BacktestQuantMetricsTestCase(unittest.TestCase):
             eval_window_days=10,
             engine_version="v1.1",
         )["quant_metrics"]
-        self.assertEqual(with_cash["sample_count"], 1)
+        # Cash rows no longer enter the return statistics.
+        self.assertEqual(with_cash["sample_count"], 0)
         self.assertEqual(with_cash["active_trade_count"], 0)
-        self.assertEqual(with_cash["cumulative_return_pct"], 0.0)
+        self.assertIsNone(with_cash["cumulative_return_pct"])
+        self.assertEqual(with_cash["exit_reason_breakdown"], {"cash": 1, "invalid_targets": 1})
 
     def test_same_day_rerun_does_not_change_drawdown_or_streaks(self) -> None:
         day = date(2026, 3, 10)

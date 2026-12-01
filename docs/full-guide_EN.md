@@ -1561,6 +1561,10 @@ Backtesting triggers automatically after the daily analysis flow completes (non-
 | `avg_simulated_return_pct` | Average simulated execution return (including SL/TP exits) |
 | `stop_loss_trigger_rate` | Stop-loss trigger rate (only counts records with SL configured) |
 | `take_profit_trigger_rate` | Take-profit trigger rate (only counts records with TP configured) |
+| `position_only` | Positions-only view: completed samples that actually held a position (`position_recommendation=long`) — count, win rate by return sign, average return per trade, profit factor, and independent samples de-duplicated by stock + evaluated price path. The page warns "too few to be statistically meaningful" below 30 independent samples |
+| `direction_breakdown` | Direction accuracy split: wait hits and their share of all hits, plus accuracy excluding wait (directional calls that stay inside the neutral band are left out of the denominator) |
+
+> Reading tip: wait (`flat`) counts as a hit whenever the window move stays within `BACKTEST_NEUTRAL_BAND_PCT` (±2% by default). With a 1-day window most large caps qualify, so `direction_accuracy_pct` mostly reflects how often the advice was "wait" and is not a prediction accuracy. Use the positions-only view and the accuracy excluding wait instead. The quant panel (`quant_metrics`) expectancy, Sharpe etc. now only count samples that held a position; wait rows' zero returns no longer enter the denominator, while the exit distribution still covers all samples.
 
 ---
 

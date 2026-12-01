@@ -110,6 +110,36 @@ export interface BacktestQuantMetrics {
   equityCurve?: BacktestEquityPoint[];
 }
 
+/** Advice that actually held a (long) position; wait/cash rows excluded. */
+export interface BacktestPositionOnlyMetrics {
+  sampleCount?: number;
+  returnSampleCount?: number;
+  /** De-duplicated by stock + evaluated price path (repeated analyses of one bar count once). */
+  independentSampleCount?: number;
+  minIndependentSamples?: number;
+  statisticallyMeaningful?: boolean;
+  winCount?: number;
+  lossCount?: number;
+  flatCount?: number;
+  winRatePct?: number | null;
+  avgReturnPct?: number | null;
+  profitFactor?: number | null;
+}
+
+/** Direction accuracy split into wait/flat hits and directional calls. */
+export interface BacktestDirectionBreakdown {
+  neutralBandPct?: number | null;
+  waitCount?: number;
+  waitHitCount?: number;
+  waitMissCount?: number;
+  waitShareOfHitsPct?: number | null;
+  directionalCount?: number;
+  directionalEvaluatedCount?: number;
+  directionalHitCount?: number;
+  directionalNeutralCount?: number;
+  accuracyExWaitPct?: number | null;
+}
+
 export interface PerformanceMetrics {
   scope: string;
   code?: string;
@@ -140,4 +170,6 @@ export interface PerformanceMetrics {
   adviceBreakdown: Record<string, unknown>;
   diagnostics: Record<string, unknown>;
   quantMetrics?: BacktestQuantMetrics | null;
+  positionOnly?: BacktestPositionOnlyMetrics | null;
+  directionBreakdown?: BacktestDirectionBreakdown | null;
 }

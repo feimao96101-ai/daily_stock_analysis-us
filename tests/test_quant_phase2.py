@@ -195,6 +195,40 @@ class TestVibeTradingDiscoveryAndRealQuantDB:
         assert syn_dirty == ["2026-12-01"]
         assert pd.Timestamp("2026-12-01") not in syn_panel["adj_close"].index
 
+    def test_missing_adj_close_column_keeps_close_raw_and_blocks_factor_validation(self, tmp_path):
+        from src.quant.factor_registry_pipeline import run_full_factor_registration_and_ic
+
+        # 构造完全移除 adj_close 列的 parquet（含 2026-12-01 NVDA 156.67）
+        no_adj = pd.DataFrame(
+            [
+                {"code": "NVDA", "date": "2026-11-27", "open": 151.90, "high": 151.98, "low": 145.39, "close": 150.49, "volume": 1000.0, "sector": "Tech"},
+                {"code": "NVDA", "date": "2026-12-01", "open": 157.04, "high": 159.98, "low": 155.57, "close": 156.67, "volume": 1200.0, "sector": "Tech"},
+            ]
+        )
+        pq = tmp_path / "no_adj_col.parquet"
+        no_adj.to_parquet(pq, index=False)
+
+        panel, raw_adj, dirty = load_sp500_daily_panel(pq)
+        # 普通报价仍可查看
+        assert float(panel["close_raw"].loc[pd.Timestamp("2026-12-01"), "NVDA"]) == pytest.approx(156.67)
+        assert panel["freshness"]["close_date_end"] == "2026-12-01"
+        # 严禁把普通收盘价放进复权价面板
+        assert panel["adj_close"].empty
+        assert raw_adj.empty
+        assert panel["freshness"]["adj_close_column_present"] is False
+        assert panel["freshness"]["adj_close_available"] is False
+        assert panel["freshness"]["adj_close_date_end"] is None
+        assert "adj_close" in (panel["freshness"]["insufficient_adj_close_reason"] or "")
+        assert dirty == []
+
+        # 因子验证入口必须拒绝使用缺复权价的面板
+        with pytest.raises(ValueError, match="adj_close"):
+            run_full_factor_registration_and_ic(
+                db_path=tmp_path / "q.db",
+                sp500_parquet=pq,
+                max_vibe_factors=1,
+            )
+
     @pytest.mark.skipif(
         not DEFAULT_QUANT_DB_PATH.exists(),
         reason="尚未运行全量因子注册流水线生成 data/quant.db",

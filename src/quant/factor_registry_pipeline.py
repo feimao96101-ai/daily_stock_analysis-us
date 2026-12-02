@@ -105,6 +105,10 @@ def load_sp500_daily_panel(
     raw["code"] = raw["code"].astype(str).str.strip().str.upper()
 
     has_adj = "adj_close" in raw.columns
+    close_raw_all = raw.pivot_table(index="date", columns="code", values="close", aggfunc="last")
+    close_valid_dates = close_raw_all.dropna(how="all").index
+    close_raw_all = close_raw_all.loc[close_valid_dates]
+
     if has_adj:
         both_nan_by_date = raw.groupby("date").apply(
             lambda g: bool(g["close"].isna().all() and g["adj_close"].isna().all()),
@@ -122,56 +126,85 @@ def load_sp500_daily_panel(
         pending_adj_dates = sorted(
             pd.Timestamp(d).strftime("%Y-%m-%d") for d in raw.loc[raw["close"].notna(), "date"].dropna().unique()
         )
-        adj_close_wide = raw.pivot_table(
-            index="date", columns="code", values="close", aggfunc="last", dropna=False
+        # 整个 adj_close 列缺失时，严禁把普通 close 混入复权价面板
+        adj_close_wide = pd.DataFrame(
+            index=pd.DatetimeIndex([], name="date"),
+            columns=close_raw_all.columns,
+            dtype=np.float64,
         )
 
     all_nan_dirty_dates = sorted(
         pd.Timestamp(d).strftime("%Y-%m-%d") for d, is_nan in both_nan_by_date.items() if is_nan
     )
 
-    # 连续复权面板仅保留 adj_close 有效的交易日（严禁把缺失 adj_close 填成普通 close）
-    pit_loader = PointInTimePanelLoader(adj_close_wide, drop_all_nan_dates=True)
-    valid_adj_dates = pit_loader.load_as_of(adj_close_wide.index.max()).index
+    if adj_close_wide.empty or adj_close_wide.dropna(how="all").empty:
+        valid_adj_dates = pd.DatetimeIndex([], name="date")
+    else:
+        # 连续复权面板仅保留 adj_close 有效的交易日（严禁把缺失 adj_close 填成普通 close）
+        pit_loader = PointInTimePanelLoader(adj_close_wide, drop_all_nan_dates=True)
+        valid_adj_dates = pit_loader.load_as_of(adj_close_wide.index.max()).index
 
     raw_adj_clean = raw[raw["date"].isin(valid_adj_dates)].copy()
-    close_raw_all = raw.pivot_table(index="date", columns="code", values="close", aggfunc="last")
-    close_valid_dates = close_raw_all.dropna(how="all").index
-    close_raw_all = close_raw_all.loc[close_valid_dates]
 
-    close_raw_aligned = raw_adj_clean.pivot_table(
-        index="date", columns="code", values="close", aggfunc="last"
-    ).loc[valid_adj_dates]
-    adj_close = adj_close_wide.loc[valid_adj_dates]
-    # 按 adj_close / close 复权因子同步复权 OHLC，保持拆股分红口径严格一致
-    adj_ratio = (adj_close / close_raw_aligned.replace(0.0, np.nan)).replace([np.inf, -np.inf], np.nan).fillna(1.0)
+    if len(valid_adj_dates) == 0:
+        empty_wide = pd.DataFrame(
+            index=pd.DatetimeIndex([], name="date"),
+            columns=close_raw_all.columns,
+            dtype=np.float64,
+        )
+        adj_close = empty_wide.copy()
+        open_w = empty_wide.copy()
+        high_w = empty_wide.copy()
+        low_w = empty_wide.copy()
+        vol_w = empty_wide.copy()
+        vwap_w = empty_wide.copy()
+        ret_w = empty_wide.copy()
+        amt_w = empty_wide.copy()
+    else:
+        close_raw_aligned = raw_adj_clean.pivot_table(
+            index="date", columns="code", values="close", aggfunc="last"
+        ).loc[valid_adj_dates]
+        adj_close = adj_close_wide.loc[valid_adj_dates]
+        # 按 adj_close / close 复权因子同步复权 OHLC，保持拆股分红口径严格一致
+        adj_ratio = (adj_close / close_raw_aligned.replace(0.0, np.nan)).replace([np.inf, -np.inf], np.nan).fillna(1.0)
 
-    open_w = raw_adj_clean.pivot_table(index="date", columns="code", values="open", aggfunc="last").loc[valid_adj_dates] * adj_ratio
-    high_w = raw_adj_clean.pivot_table(index="date", columns="code", values="high", aggfunc="last").loc[valid_adj_dates] * adj_ratio
-    low_w = raw_adj_clean.pivot_table(index="date", columns="code", values="low", aggfunc="last").loc[valid_adj_dates] * adj_ratio
-    vol_w = raw_adj_clean.pivot_table(index="date", columns="code", values="volume", aggfunc="last").loc[valid_adj_dates]
-    vwap_w = (high_w + low_w + adj_close) / 3.0
-    ret_w = adj_close.pct_change(fill_method=None)
-    amt_w = adj_close * vol_w
+        open_w = raw_adj_clean.pivot_table(index="date", columns="code", values="open", aggfunc="last").loc[valid_adj_dates] * adj_ratio
+        high_w = raw_adj_clean.pivot_table(index="date", columns="code", values="high", aggfunc="last").loc[valid_adj_dates] * adj_ratio
+        low_w = raw_adj_clean.pivot_table(index="date", columns="code", values="low", aggfunc="last").loc[valid_adj_dates] * adj_ratio
+        vol_w = raw_adj_clean.pivot_table(index="date", columns="code", values="volume", aggfunc="last").loc[valid_adj_dates]
+        vwap_w = (high_w + low_w + adj_close) / 3.0
+        ret_w = adj_close.pct_change(fill_method=None)
+        amt_w = adj_close * vol_w
 
+    sector_source = raw_adj_clean if not raw_adj_clean.empty else raw
     sector_map = (
-        raw_adj_clean.dropna(subset=["sector"])
+        sector_source.dropna(subset=["sector"])
         .groupby("code")["sector"]
         .last()
         .to_dict()
-        if "sector" in raw_adj_clean.columns
+        if "sector" in sector_source.columns
         else {}
     )
-    sector_series = pd.Series({c: sector_map.get(c, "Unknown") for c in adj_close.columns})
+    sector_series = pd.Series({c: sector_map.get(c, "Unknown") for c in close_raw_all.columns})
+
+    adj_available = not adj_close.empty
+    insufficient_reason: Optional[str] = None
+    if not has_adj:
+        insufficient_reason = "缺少 adj_close 复权收盘价列，严禁将普通收盘价混作复权价进入因子验证"
+    elif not adj_available:
+        insufficient_reason = "adj_close 复权收盘价全部为空，复权因子数据不足"
 
     freshness = {
         "close_date_start": str(close_raw_all.index.min())[:10] if not close_raw_all.empty else None,
         "close_date_end": str(close_raw_all.index.max())[:10] if not close_raw_all.empty else None,
-        "adj_close_date_start": str(adj_close.index.min())[:10] if not adj_close.empty else None,
-        "adj_close_date_end": str(adj_close.index.max())[:10] if not adj_close.empty else None,
+        "adj_close_column_present": has_adj,
+        "adj_close_available": adj_available,
+        "adj_close_date_start": str(adj_close.index.min())[:10] if adj_available else None,
+        "adj_close_date_end": str(adj_close.index.max())[:10] if adj_available else None,
         "pending_adj_close_dates": pending_adj_dates,
         "pending_backfill_fields": ["adj_close"] if pending_adj_dates else [],
         "all_nan_dirty_dates": all_nan_dirty_dates,
+        "insufficient_adj_close_reason": insufficient_reason,
     }
 
     panel: Dict[str, Any] = {
@@ -400,6 +433,9 @@ def run_full_factor_registration_and_ic(
 
     panel, raw_clean, dirty_dates = load_sp500_daily_panel(daily_path)
     adj_close = panel["adj_close"]
+    if adj_close.empty or not panel.get("freshness", {}).get("adj_close_available", False):
+        reason = panel.get("freshness", {}).get("insufficient_adj_close_reason") or "复权收盘价（adj_close）数据不足"
+        raise ValueError(reason)
     # 严格防前视：t 日因子匹配 prices[t+horizon] / prices[t] - 1
     forward_returns = adj_close.shift(-horizon_days) / adj_close - 1.0
     dataset_id = f"sp500_daily_3y_{horizon_days}d"

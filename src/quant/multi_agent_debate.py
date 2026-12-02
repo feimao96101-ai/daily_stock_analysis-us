@@ -50,8 +50,10 @@ def _resolve_visible_cutoff_date(as_of_date: Optional[str]) -> Optional[pd.Times
 
     规则：
     - 纯日期（如 '2026-11-27'）：允许读取 <= 2026-11-27 的收盘数据；
-    - 带时间的 ISO 时间戳（如 '2026-12-02T10:00:00Z'）：换算到美东时区（America/New_York），
-      若早于当日 16:00（美股尚未收盘），则当日收盘价尚不可见，截断至前一日；若 >= 16:00 则允许当日。
+    - 带时间的 ISO 时间戳（如 '2026-11-27T14:00:00-05:00' 或 '2026-12-01T15:30:00-05:00'）：
+      换算到美东时区（America/New_York），调用项目交易日历 `get_effective_trading_date("us", current_time=...)`
+      按当天实际收盘时间（含 13:00 提前收盘日，如感恩节次日 2026-11-27）判定已完成收盘日；
+      仅当日历不可用时回退至 16:00 固定规则。
     """
     if not as_of_date or not str(as_of_date).strip():
         return None
@@ -68,8 +70,15 @@ def _resolve_visible_cutoff_date(as_of_date: Optional[str]) -> Optional[pd.Times
         et_dt = ts.to_pydatetime().replace(tzinfo=et)
     else:
         et_dt = ts.tz_convert(et).to_pydatetime()
-    cutoff_day = et_dt.date() if et_dt.hour >= 16 else (et_dt.date() - timedelta(days=1))
-    return pd.Timestamp(cutoff_day).normalize()
+
+    try:
+        from src.core.trading_calendar import get_effective_trading_date
+
+        cutoff_day = get_effective_trading_date("us", current_time=et_dt)
+        return pd.Timestamp(cutoff_day).normalize()
+    except Exception:
+        cutoff_day = et_dt.date() if et_dt.hour >= 16 else (et_dt.date() - timedelta(days=1))
+        return pd.Timestamp(cutoff_day).normalize()
 
 
 def _load_ticker_market_snapshot(

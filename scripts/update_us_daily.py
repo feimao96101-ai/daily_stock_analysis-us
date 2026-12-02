@@ -250,10 +250,164 @@ def backfill_adj_close(df: pd.DataFrame, adj_updates: pd.DataFrame) -> tuple[pd.
     }
 
 
+def fetch_adj_close_yfinance(
+    tickers: list[str],
+    start_date: date,
+    end_date: date,
+    *,
+    batch_size: int = 100,
+    retries: int = 2,
+) -> pd.DataFrame:
+    """从 yfinance（auto_adjust=False）分批拉取待补区间的 Adj Close；上游不可用时返回空表。"""
+    if not tickers:
+        return pd.DataFrame(columns=["code", "date", "adj_close"])
+    try:
+        import yfinance as yf
+    except Exception as exc:
+        log("adj_close_backfill_unavailable", reason=f"yfinance import failed: {exc}")
+        return pd.DataFrame(columns=["code", "date", "adj_close"])
+
+    end_exclusive = (end_date + timedelta(days=1)).isoformat()
+    start_str = start_date.isoformat()
+    all_rows: list[pd.DataFrame] = []
+    sorted_tickers = sorted({str(t).strip().upper().replace(".", "-") for t in tickers if str(t).strip()})
+
+    for i in range(0, len(sorted_tickers), batch_size):
+        batch = sorted_tickers[i : i + batch_size]
+        batch_df = pd.DataFrame()
+        for attempt in range(retries):
+            try:
+                raw = yf.download(
+                    batch,
+                    start=start_str,
+                    end=end_exclusive,
+                    auto_adjust=False,
+                    group_by="ticker",
+                    progress=False,
+                    threads=True,
+                )
+                if raw is None or raw.empty:
+                    break
+                parts: list[pd.DataFrame] = []
+                if isinstance(raw.columns, pd.MultiIndex):
+                    lvl0 = set(raw.columns.get_level_values(0))
+                    for tk in batch:
+                        if tk not in lvl0:
+                            continue
+                        sub = raw[tk]
+                        if "Adj Close" not in sub.columns:
+                            continue
+                        s = sub["Adj Close"].dropna()
+                        if s.empty:
+                            continue
+                        part = s.rename("adj_close").reset_index()
+                        date_col = part.columns[0]
+                        part = part.rename(columns={date_col: "date"})
+                        part["code"] = tk
+                        parts.append(part[["code", "date", "adj_close"]])
+                elif "Adj Close" in raw.columns and len(batch) == 1:
+                    s = raw["Adj Close"].dropna()
+                    if not s.empty:
+                        part = s.rename("adj_close").reset_index()
+                        date_col = part.columns[0]
+                        part = part.rename(columns={date_col: "date"})
+                        part["code"] = batch[0]
+                        parts.append(part[["code", "date", "adj_close"]])
+                if parts:
+                    batch_df = pd.concat(parts, ignore_index=True)
+                break
+            except Exception as exc:
+                if attempt + 1 >= retries:
+                    log("adj_close_backfill_batch_error", batch_index=i // batch_size, error=f"{type(exc).__name__}: {exc}")
+                else:
+                    time.sleep(2 * (attempt + 1))
+        if not batch_df.empty:
+            all_rows.append(batch_df)
+
+    if not all_rows:
+        return pd.DataFrame(columns=["code", "date", "adj_close"])
+    out = pd.concat(all_rows, ignore_index=True)
+    out["date"] = pd.to_datetime(out["date"]).dt.tz_localize(None).dt.normalize()
+    out["adj_close"] = pd.to_numeric(out["adj_close"], errors="coerce")
+    return out.dropna(subset=["adj_close"]).drop_duplicates(["code", "date"], keep="last")
+
+
+def maybe_backfill_pending_adj_close(
+    df: pd.DataFrame,
+    *,
+    fetcher=None,
+) -> tuple[pd.DataFrame, dict]:
+    """检查待回补的 adj_close 缺口并尝试幂等回补；若上游暂无数据则保留待补状态供后续重试。"""
+    before = summarize_price_freshness(df)
+    pending_dates = before["pending_adj_close_dates"]
+    if not pending_dates:
+        return df, {
+            "attempted": False,
+            "fetched_rows": 0,
+            "matched_rows": 0,
+            "updated_rows": 0,
+            "remaining_pending_dates": [],
+            "freshness": before,
+        }
+
+    d = df.copy()
+    d["date"] = pd.to_datetime(d["date"]).dt.normalize()
+    if "adj_close" in d.columns:
+        pending_rows = d[d["close"].notna() & d["adj_close"].isna()]
+    else:
+        pending_rows = d[d["close"].notna()]
+    pending_tickers = sorted(pending_rows["code"].astype(str).str.strip().str.upper().unique().tolist())
+    start_d = date.fromisoformat(pending_dates[0])
+    end_d = date.fromisoformat(pending_dates[-1])
+
+    fetch_fn = fetcher or fetch_adj_close_yfinance
+    try:
+        updates = fetch_fn(pending_tickers, start_d, end_d)
+    except Exception as exc:
+        log("adj_close_backfill_error", error=f"{type(exc).__name__}: {exc}")
+        return df, {
+            "attempted": True,
+            "fetched_rows": 0,
+            "matched_rows": 0,
+            "updated_rows": 0,
+            "remaining_pending_dates": pending_dates,
+            "freshness": before,
+            "error": f"{type(exc).__name__}: {exc}",
+        }
+
+    if updates is None or updates.empty:
+        return df, {
+            "attempted": True,
+            "fetched_rows": 0,
+            "matched_rows": 0,
+            "updated_rows": 0,
+            "remaining_pending_dates": pending_dates,
+            "freshness": before,
+        }
+
+    # 仅回补待补日期范围内的行，避免覆盖已验证的历史回补段
+    upd = updates.copy()
+    upd["date"] = pd.to_datetime(upd["date"]).dt.normalize()
+    pending_ts = {pd.Timestamp(x) for x in pending_dates}
+    upd = upd[upd["date"].isin(pending_ts)]
+
+    filled_df, stats = backfill_adj_close(df, upd)
+    after = stats["freshness"]
+    return filled_df, {
+        "attempted": True,
+        "fetched_rows": int(len(upd)),
+        "matched_rows": stats["matched_rows"],
+        "updated_rows": stats["updated_rows"],
+        "remaining_pending_dates": after["pending_adj_close_dates"],
+        "freshness": after,
+    }
+
+
 def main() -> int:
     ap = argparse.ArgumentParser()
     ap.add_argument("--dry-run", action="store_true")
     ap.add_argument("--data", default=str(DATA), help="parquet 路径（测试用）")
+    ap.add_argument("--skip-adj-backfill", action="store_true", help="跳过待补 adj_close 自动回补")
     args = ap.parse_args()
     data_path = Path(args.data)
 
@@ -268,7 +422,7 @@ def main() -> int:
         fd = os.open(LOCK, os.O_CREAT | os.O_EXCL | os.O_WRONLY)
     os.close(fd)
     try:
-        code = run(data_path, args.dry_run)
+        code = run(data_path, args.dry_run, skip_adj_backfill=args.skip_adj_backfill)
     except Exception as exc:  # keep the existing file untouched on any failure
         log("error", error=f"{type(exc).__name__}: {exc}")
         code = 1
@@ -299,7 +453,13 @@ def refresh_fundamentals_if_stale(max_age_days: float = 7.0) -> None:
         log("fundamentals_refresh_error", error=f"{type(exc).__name__}: {exc}")
 
 
-def run(data_path: Path, dry_run: bool) -> int:
+def run(
+    data_path: Path,
+    dry_run: bool,
+    *,
+    skip_adj_backfill: bool = False,
+    adj_fetcher=None,
+) -> int:
     universe = set(json.loads(SECTORS.read_text(encoding="utf-8"))["mapping"].keys())
     sectors = json.loads(SECTORS.read_text(encoding="utf-8"))["mapping"]
     df = pd.read_parquet(data_path)
@@ -309,41 +469,66 @@ def run(data_path: Path, dry_run: bool) -> int:
     if (today_et - last).days > MAX_GAP_DAYS:
         raise RuntimeError(f"gap too large: last={last}, today={today_et}")
 
-    api = Massive(read_key())
     new_frames, new_days, holidays = [], [], []
-    day = last + timedelta(days=1)
-    while day < today_et:                     # the current ET day is never available on Basic
-        if day.weekday() < 5:
-            frame = fetch_day(api, day, universe)
-            if frame is None:
-                break                         # 403: not published yet
-            if frame.empty:
-                holidays.append(day.isoformat())
-            else:
-                new_frames.append(frame)
-                new_days.append(pd.Timestamp(day))
-        day += timedelta(days=1)
+    if last + timedelta(days=1) < today_et:
+        api = Massive(read_key())
+        day = last + timedelta(days=1)
+        while day < today_et:                     # the current ET day is never available on Basic
+            if day.weekday() < 5:
+                frame = fetch_day(api, day, universe)
+                if frame is None:
+                    break                         # 403: not published yet
+                if frame.empty:
+                    holidays.append(day.isoformat())
+                else:
+                    new_frames.append(frame)
+                    new_days.append(pd.Timestamp(day))
+            day += timedelta(days=1)
 
-    if not new_frames:
-        freshness = summarize_price_freshness(df)
+    if new_frames:
+        new = pd.concat(new_frames, ignore_index=True)
+        new["sector"] = new["code"].map(sectors)
+        splits = fetch_splits(api, last + timedelta(days=1), new_days[-1].date(), universe)
+        merged = pd.concat([apply_splits(df, splits), new], ignore_index=True)
+        merged = merged.drop_duplicates(["code", "date"], keep="last").sort_values(["code", "date"]).reset_index(drop=True)
+        missing = {d.date().isoformat(): sorted(universe - set(new.loc[new["date"] == d, "code"])) for d in new_days}
+        alerts = jump_alerts(merged, new_days, splits)
+    else:
+        merged = df
+        splits, missing, alerts = [], {}, []
+
+    # 无论当日是否有新收盘日，只要存在待回补的 adj_close 缺口就尝试幂等回补
+    backfill_info: dict = {"attempted": False, "updated_rows": 0}
+    if not skip_adj_backfill:
+        merged, backfill_info = maybe_backfill_pending_adj_close(merged, fetcher=adj_fetcher)
+
+    freshness = summarize_price_freshness(merged)
+    changed = bool(new_frames) or int(backfill_info.get("updated_rows", 0)) > 0
+
+    if not changed:
         if not dry_run:
-            write_freshness_state(df, data_path.parent / "freshness.json")
-        log("up_to_date", last=str(last), holidays=holidays, freshness=freshness)
+            write_freshness_state(merged, data_path.parent / "freshness.json")
+        log(
+            "up_to_date",
+            last=str(last),
+            holidays=holidays,
+            adj_close_backfill={k: v for k, v in backfill_info.items() if k != "freshness"},
+            freshness=freshness,
+        )
         return 0
 
-    new = pd.concat(new_frames, ignore_index=True)
-    new["sector"] = new["code"].map(sectors)
-    splits = fetch_splits(api, last + timedelta(days=1), new_days[-1].date(), universe)
-    merged = pd.concat([apply_splits(df, splits), new], ignore_index=True)
-    merged = merged.drop_duplicates(["code", "date"], keep="last").sort_values(["code", "date"])
-    missing = {d.date().isoformat(): sorted(universe - set(new.loc[new["date"] == d, "code"])) for d in new_days}
-    alerts = jump_alerts(merged, new_days, splits)
-    freshness = summarize_price_freshness(merged)
-
-    summary = dict(added_days=[d.date().isoformat() for d in new_days], added_rows=len(new),
-                   holidays=holidays, splits=[f"{s['code']} {s['execution_date'].date()} {s['split_from']:g}->{s['split_to']:g}" for s in splits],
-                   missing_per_day={k: v[:20] for k, v in missing.items() if v}, jump_alerts=alerts,
-                   total_rows=len(merged), freshness=freshness, dry_run=dry_run)
+    summary = dict(
+        added_days=[d.date().isoformat() for d in new_days],
+        added_rows=sum(len(f) for f in new_frames),
+        holidays=holidays,
+        splits=[f"{s['code']} {s['execution_date'].date()} {s['split_from']:g}->{s['split_to']:g}" for s in splits],
+        missing_per_day={k: v[:20] for k, v in missing.items() if v},
+        jump_alerts=alerts,
+        adj_close_backfill={k: v for k, v in backfill_info.items() if k != "freshness"},
+        total_rows=len(merged),
+        freshness=freshness,
+        dry_run=dry_run,
+    )
     if dry_run:
         log("dry_run", **summary)
         return 0

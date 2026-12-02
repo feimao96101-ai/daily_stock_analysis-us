@@ -332,3 +332,128 @@ class TestPhase4GovernanceEndpoints:
         assert snap_after["adj_close_as_of"] == "2026-12-01"
         assert snap_after["adj_close_lagging"] is False
         assert snap_after["last_adj_close"] == pytest.approx(156.67)
+
+    def test_early_close_day_uses_calendar_actual_close_time(self, tmp_path):
+        """验证提前收盘日（2026-11-27 美东 13:00 收盘）按交易日历实际收盘时间截断：
+        - 11-27 12:30 ET（提前收盘前）-> 11-25 (149.30)
+        - 11-27 14:00 ET（提前收盘后）-> 11-27 (150.49)
+        - 12-01 15:30 ET（正常收盘前）-> 11-30 (152.55)
+        - 12-01 16:30 ET（正常收盘后）-> 12-01 (156.67)
+        """
+        import pandas as pd
+        import pytest
+        from src.quant.multi_agent_debate import _load_ticker_market_snapshot
+
+        pre_dates = pd.bdate_range("2026-10-16", periods=28)
+        rows = [
+            {
+                "code": "NVDA",
+                "date": d,
+                "open": 140.0 + i * 0.2,
+                "high": 141.0 + i * 0.2,
+                "low": 139.0 + i * 0.2,
+                "close": 140.0 + i * 0.2,
+                "adj_close": 140.0 + i * 0.2,
+                "volume": 200_000_000.0,
+                "sector": "Information Technology",
+            }
+            for i, d in enumerate(pre_dates)
+        ]
+        rows.extend(
+            [
+                {"code": "NVDA", "date": pd.Timestamp("2026-11-25"), "open": 144.06, "high": 150.37, "low": 141.17, "close": 149.30, "adj_close": 149.30, "volume": 366_571_900.0, "sector": "Information Technology"},
+                {"code": "NVDA", "date": pd.Timestamp("2026-11-27"), "open": 151.90, "high": 151.98, "low": 145.39, "close": 150.49, "adj_close": 150.49, "volume": 185_759_600.0, "sector": "Information Technology"},
+                {"code": "NVDA", "date": pd.Timestamp("2026-11-30"), "open": 147.32, "high": 153.47, "low": 146.88, "close": 152.55, "adj_close": 152.55, "volume": 282_858_200.0, "sector": "Information Technology"},
+                {"code": "NVDA", "date": pd.Timestamp("2026-12-01"), "open": 157.04, "high": 159.98, "low": 155.57, "close": 156.67, "adj_close": 156.67, "volume": 233_019_800.0, "sector": "Information Technology"},
+            ]
+        )
+        pq = tmp_path / "nvda_early_close.parquet"
+        pd.DataFrame(rows).to_parquet(pq, index=False)
+
+        before_early = _load_ticker_market_snapshot("NVDA", sp500_parquet=pq, as_of_date="2026-11-27T12:30:00-05:00")
+        assert before_early["close_as_of"] == "2026-11-25"
+        assert before_early["last_close"] == pytest.approx(149.30)
+
+        after_early = _load_ticker_market_snapshot("NVDA", sp500_parquet=pq, as_of_date="2026-11-27T14:00:00-05:00")
+        assert after_early["close_as_of"] == "2026-11-27"
+        assert after_early["last_close"] == pytest.approx(150.49)
+
+        before_regular = _load_ticker_market_snapshot("NVDA", sp500_parquet=pq, as_of_date="2026-12-01T15:30:00-05:00")
+        assert before_regular["close_as_of"] == "2026-11-30"
+        assert before_regular["last_close"] == pytest.approx(152.55)
+
+        after_regular = _load_ticker_market_snapshot("NVDA", sp500_parquet=pq, as_of_date="2026-12-01T16:30:00-05:00")
+        assert after_regular["close_as_of"] == "2026-12-01"
+        assert after_regular["last_close"] == pytest.approx(156.67)
+
+    def test_daily_updater_run_backfills_adj_close_idempotently_and_keeps_pending_when_upstream_empty(self, tmp_path, monkeypatch):
+        """验证从日常更新入口 scripts/update_us_daily.py::run() 运行：
+        1) 上游暂无复权数据时保留待补状态；
+        2) 上游提供数据后自动补入缺口；
+        3) 再次运行不增加重复行、保持幂等。
+        """
+        import json
+        from datetime import datetime
+        from zoneinfo import ZoneInfo
+        import numpy as np
+        import pandas as pd
+        import pytest
+        import scripts.update_us_daily as updater
+
+        # 固定今日美东为 2026-12-02，确保不触发 Massive 网络请求，仅走日常入口待补逻辑
+        class _FixedDateTime(datetime):
+            @classmethod
+            def now(cls, tz=None):
+                return datetime(2026, 12, 2, 6, 0, tzinfo=tz or ZoneInfo("America/New_York"))
+
+        monkeypatch.setattr(updater, "datetime", _FixedDateTime)
+        monkeypatch.setattr(updater, "LOG", tmp_path / "update.log")
+
+        pq = tmp_path / "sp500_daily_3y.parquet"
+        df_init = pd.DataFrame(
+            [
+                {"code": "NVDA", "date": pd.Timestamp("2026-11-27"), "open": 151.90, "high": 151.98, "low": 145.39, "close": 150.49, "adj_close": 150.49, "volume": 185_759_600.0, "sector": "Tech"},
+                {"code": "NVDA", "date": pd.Timestamp("2026-11-30"), "open": 147.32, "high": 153.47, "low": 146.88, "close": 152.55, "adj_close": np.nan, "volume": 282_858_200.0, "sector": "Tech"},
+                {"code": "NVDA", "date": pd.Timestamp("2026-12-01"), "open": 157.04, "high": 159.98, "low": 155.57, "close": 156.67, "adj_close": np.nan, "volume": 233_019_800.0, "sector": "Tech"},
+            ]
+        )
+        df_init.to_parquet(pq, index=False)
+
+        # 1. 上游暂无数据时：返回 0，保留待补状态
+        rc1 = updater.run(pq, dry_run=False, adj_fetcher=lambda tickers, s, e: pd.DataFrame(columns=["code", "date", "adj_close"]))
+        assert rc1 == 0
+        fr1 = json.loads((tmp_path / "freshness.json").read_text(encoding="utf-8"))
+        assert fr1["close_date_end"] == "2026-12-01"
+        assert fr1["adj_close_date_end"] == "2026-11-27"
+        assert fr1["pending_adj_close_dates"] == ["2026-11-30", "2026-12-01"]
+
+        # 2. 上游有数据时：从日常入口运行，自动补入缺口
+        def _mock_fetcher(tickers, start_d, end_d):
+            assert "NVDA" in tickers
+            return pd.DataFrame(
+                [
+                    {"code": "NVDA", "date": pd.Timestamp("2026-11-30"), "adj_close": 152.55},
+                    {"code": "NVDA", "date": pd.Timestamp("2026-12-01"), "adj_close": 156.67},
+                ]
+            )
+
+        rc2 = updater.run(pq, dry_run=False, adj_fetcher=_mock_fetcher)
+        assert rc2 == 0
+        df_after = pd.read_parquet(pq)
+        assert len(df_after) == 3
+        assert df_after.loc[df_after["date"] == pd.Timestamp("2026-12-01"), "adj_close"].iloc[0] == pytest.approx(156.67)
+        fr2 = json.loads((tmp_path / "freshness.json").read_text(encoding="utf-8"))
+        assert fr2["adj_close_date_end"] == "2026-12-01"
+        assert fr2["pending_adj_close_dates"] == []
+
+        # 3. 再次运行日常入口：不再触发拉取、不增加重复行
+        called = {"n": 0}
+
+        def _should_not_be_called(*args, **kwargs):
+            called["n"] += 1
+            return pd.DataFrame(columns=["code", "date", "adj_close"])
+
+        rc3 = updater.run(pq, dry_run=False, adj_fetcher=_should_not_be_called)
+        assert rc3 == 0
+        assert called["n"] == 0
+        assert len(pd.read_parquet(pq)) == 3

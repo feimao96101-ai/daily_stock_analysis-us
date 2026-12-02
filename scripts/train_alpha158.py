@@ -29,10 +29,13 @@ import os
 import sys
 import time
 from datetime import datetime
-from typing import Any, Dict, List, Tuple
+from typing import TYPE_CHECKING, Any, Dict, List, Tuple
 
 import numpy as np
 import pandas as pd
+
+if TYPE_CHECKING:
+    import lightgbm
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
@@ -178,7 +181,7 @@ def cross_sectional_metrics(pred: np.ndarray, label: np.ndarray, exec_ret: np.nd
     }
 
 
-def train_one(x: np.ndarray, y: np.ndarray, num_iter: int) -> "lightgbm Booster":
+def train_one(x: np.ndarray, y: np.ndarray, num_iter: int) -> "lightgbm.Booster":
     import lightgbm as lgb
 
     # 按时间切最后 20% 做早停验证（不用测试年，避免泄漏）

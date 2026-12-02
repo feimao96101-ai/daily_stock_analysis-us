@@ -78,7 +78,7 @@ class Alpha158QuantService:
             meta_path = os.path.join(self.model_dir, META_FILE)
             if not os.path.exists(model_path):
                 logger.warning(
-                    "Alpha158 模型未训练：缺少 %s，运行 scripts/train_alpha158.py --snapshot", model_path
+                    "Alpha158 model not trained: missing %s, run scripts/train_alpha158.py --snapshot", model_path
                 )
                 return False
             try:
@@ -98,7 +98,7 @@ class Alpha158QuantService:
                     self._composite_scores = sorted(self._snapshot.get("composite_scores", []))
                 return True
             except Exception as exc:  # 保护前端：模型问题不应拖垮报告页
-                logger.error("加载 Alpha158 模型失败: %s", exc, exc_info=True)
+                logger.error("Failed to load Alpha158 model: %s", exc, exc_info=True)
                 self._booster = None
                 return False
 
@@ -159,7 +159,7 @@ class Alpha158QuantService:
             try:
                 df, source = self.fetch_bars(code, days=days)
             except Exception as exc:
-                logger.warning("Alpha158 取数据失败 %s: %s", code, exc)
+                logger.warning("Alpha158 data fetch failed for %s: %s", code, exc)
                 df, source = None, "error"
 
             if df is None or len(df) < 61:

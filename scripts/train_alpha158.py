@@ -178,7 +178,7 @@ def cross_sectional_metrics(pred: np.ndarray, label: np.ndarray, exec_ret: np.nd
     }
 
 
-def train_one(x: np.ndarray, y: np.ndarray, num_iter: int) -> "lightgbm Booster":
+def train_one(x: np.ndarray, y: np.ndarray, num_iter: int) -> "lightgbm.Booster":
     import lightgbm as lgb
 
     # 按时间切最后 20% 做早停验证（不用测试年，避免泄漏）

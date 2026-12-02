@@ -278,6 +278,7 @@ function toOutcomeStatsParams(params: DecisionSignalOutcomeStatsParams = {}): Re
     horizons: params.horizons,
     engine_version: params.engineVersion,
     statuses: params.statuses,
+    market: params.market,
   }) as Record<string, string | string[]>;
 }
 

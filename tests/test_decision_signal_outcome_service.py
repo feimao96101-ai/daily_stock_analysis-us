@@ -843,3 +843,151 @@ def test_legacy_unsupported_intraday_outcome_is_recomputed(isolated_db) -> None:
 
     assert result["updated"] == 1
     assert result["items"][0]["outcome"] == "hit"
+
+
+def test_stats_us_market_deduplication_conflict_handling_and_sample_insufficiency(isolated_db) -> None:
+    """第三批专项测试：
+    - 模拟美股 8 条可判定方向命中（去重后 3 组）+ 中国市场 1 条 588200 + 2 条中性；
+    - market='us' 必须排除中国市场并输出“可判定方向 8 条，去重后 3 组，样本不足”，effective_hit_rate_pct=None；
+    - 同组内出现多空冲突时计入 conflict_group_count，严禁事后挑选命中的一条。
+    """
+    from datetime import date, datetime, timedelta
+
+    base_ts = datetime(2026, 11, 26, 20, 0, 0)
+    specs = [
+        # 美股组 1: MSFT 2026-11-26 3d (3 条)
+        ("MSFT", "us", date(2026, 11, 26), "3d", "reduce", "not_up", "hit", -3.31),
+        ("MSFT", "us", date(2026, 11, 26), "3d", "reduce", "not_up", "hit", -3.31),
+        ("MSFT", "us", date(2026, 11, 26), "3d", "reduce", "not_up", "hit", -3.31),
+        # 美股组 2: MSFT 2026-11-27 intraday (3 条)
+        ("MSFT", "us", date(2026, 11, 27), "intraday", "reduce", "not_up", "hit", -1.15),
+        ("MSFT", "us", date(2026, 11, 27), "intraday", "reduce", "not_up", "hit", -1.15),
+        ("MSFT", "us", date(2026, 11, 27), "intraday", "reduce", "not_up", "hit", -1.15),
+        # 美股组 3: NVDA 2026-11-30 intraday (2 条)
+        ("NVDA", "us", date(2026, 11, 30), "intraday", "hold", "not_down", "hit", 3.20),
+        ("NVDA", "us", date(2026, 11, 30), "intraday", "hold", "not_down", "hit", 3.20),
+        # 美股 2 条中性
+        ("AAPL", "us", date(2026, 11, 27), "intraday", "hold", "not_down", "neutral", -1.27),
+        ("AAPL", "us", date(2026, 11, 30), "intraday", "hold", "not_down", "neutral", -0.91),
+        # 中国市场 1 条 588200（美股统计必须排除）
+        ("588200", "cn", date(2026, 11, 27), "3d", "buy", "up", "hit", 3.56),
+    ]
+    with isolated_db.session_scope() as session:
+        for idx, (code, mkt, anchor, hz, act, dir_exp, out, ret) in enumerate(specs):
+            sig = DecisionSignalRecord(
+                stock_code=code,
+                market=mkt,
+                source_type="analysis",
+                trigger_source="manual",
+                action=act,
+                action_label=act,
+                horizon=hz,
+                status="active",
+                created_at=base_ts + timedelta(minutes=idx * 10),
+            )
+            session.add(sig)
+            session.flush()
+            session.add(
+                DecisionSignalOutcomeRecord(
+                    signal_id=sig.id,
+                    horizon=hz,
+                    engine_version="decision-signal-v1",
+                    eval_status="completed",
+                    outcome=out,
+                    direction_expected=dir_exp,
+                    direction_correct=True if out == "hit" else None,
+                    anchor_date=anchor,
+                    eval_window_days=3 if hz == "3d" else 1,
+                    stock_return_pct=ret,
+                    action=act,
+                    market=mkt,
+                    holding_state="unknown",
+                )
+            )
+
+    svc = DecisionSignalOutcomeService(db_manager=isolated_db)
+    us = svc.get_stats(market="us")
+    assert us["market_scope"] == "us"
+    assert us["raw_total"] == 10
+    assert us["directional_count"] == 8
+    assert us["deduplicated_group_count"] == 3
+    assert us["deduplicated_hit"] == 3
+    assert us["deduplicated_miss"] == 0
+    assert us["deduplicated_neutral"] == 2
+    assert us["conflict_group_count"] == 0
+    assert us["sample_sufficient"] is False
+    assert us["sample_sufficiency_label"] == "样本不足"
+    assert us["effective_hit_rate_pct"] is None
+    assert us["headline_summary"] == "可判定方向 8 条，去重后 3 组，样本不足"
+
+    all_m = svc.get_stats(market="all")
+    assert all_m["directional_count"] == 9
+    assert all_m["deduplicated_group_count"] == 4
+    assert all_m["us_summary"]["headline_summary"] == "可判定方向 8 条，去重后 3 组，样本不足"
+    cn = svc.get_stats(market="cn")
+    assert cn["raw_total"] == 1
+    assert cn["us_summary"] == all_m["us_summary"]
+
+    # 追加一组美股同日多空冲突（一条 buy hit、一条 reduce miss），验证不被事后挑中
+    with isolated_db.session_scope() as session:
+        for offset, (act, dir_exp, out) in enumerate([("buy", "up", "hit"), ("reduce", "not_up", "miss")]):
+            sig = DecisionSignalRecord(
+                stock_code="META",
+                market="us",
+                source_type="analysis",
+                trigger_source="manual",
+                action=act,
+                action_label=act,
+                horizon="1d",
+                status="active",
+                created_at=base_ts + timedelta(hours=5, minutes=offset),
+            )
+            session.add(sig)
+            session.flush()
+            session.add(
+                DecisionSignalOutcomeRecord(
+                    signal_id=sig.id,
+                    horizon="1d",
+                    engine_version="decision-signal-v1",
+                    eval_status="completed",
+                    outcome=out,
+                    direction_expected=dir_exp,
+                    direction_correct=(out == "hit"),
+                    anchor_date=date(2026, 12, 1),
+                    eval_window_days=1,
+                    stock_return_pct=2.0,
+                    action=act,
+                    market="us",
+                    holding_state="unknown",
+                )
+            )
+    us_conflict = svc.get_stats(market="us")
+    assert us_conflict["conflict_group_count"] == 1
+    assert us_conflict["deduplicated_group_count"] == 3
+
+
+def test_new_signal_saves_holding_state_snapshot_from_portfolio_cache(isolated_db, monkeypatch) -> None:
+    """新信号落库自动记录当时的持仓快照：有持仓记 holding，未持仓记 not_holding，未同步缓存记 unknown。"""
+    import json
+    from src.services.decision_signal_service import DecisionSignalService
+
+    svc = DecisionSignalService(db_manager=isolated_db)
+
+    # 1. 持仓缓存有 NVDA 时：NVDA 记 holding，MSFT 记 not_holding
+    monkeypatch.setattr(svc, "_cached_holding_identities", lambda *, account_id: {("us", "NVDA")})
+    s_nvda = svc.create_signal({"stock_code": "NVDA", "market": "us", "source_type": "analysis", "trigger_source": "manual", "action": "buy"})
+    s_msft = svc.create_signal({"stock_code": "MSFT", "market": "us", "source_type": "analysis", "trigger_source": "manual", "action": "buy"})
+
+    # 2. 持仓缓存为空（从未同步）时：保守记 unknown，不伪造空仓
+    monkeypatch.setattr(svc, "_cached_holding_identities", lambda *, account_id: set())
+    s_aapl = svc.create_signal({"stock_code": "AAPL", "market": "us", "source_type": "analysis", "trigger_source": "manual", "action": "buy"})
+
+    outcome_svc = DecisionSignalOutcomeService(db_manager=isolated_db)
+    with isolated_db.session_scope() as session:
+        rec_nvda = session.query(DecisionSignalRecord).filter_by(stock_code="NVDA").one()
+        rec_msft = session.query(DecisionSignalRecord).filter_by(stock_code="MSFT").one()
+        rec_aapl = session.query(DecisionSignalRecord).filter_by(stock_code="AAPL").one()
+        assert outcome_svc._holding_state(rec_nvda) == "holding"
+        assert json.loads(rec_nvda.metadata_json).get("holding_snapshot_at")
+        assert outcome_svc._holding_state(rec_msft) == "empty"
+        assert outcome_svc._holding_state(rec_aapl) == "unknown"

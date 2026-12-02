@@ -4,6 +4,7 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
+from datetime import datetime
 from typing import Any, Dict, List, Optional, Tuple
 
 from sqlalchemy import and_, desc, func, select
@@ -19,12 +20,13 @@ from src.storage import (
 
 @dataclass(frozen=True)
 class OutcomeStatsRow:
-    """Outcome row plus the live signal fields required by profile calibration."""
+    """Outcome row plus the live signal fields required by profile calibration and deduplication."""
 
     outcome: DecisionSignalOutcomeRecord
     decision_profile: Optional[str]
     metadata_json: Optional[str]
     stock_code: Optional[str] = None
+    signal_created_at: Optional[datetime] = None
 
 
 class DecisionSignalOutcomeRepository:
@@ -183,6 +185,7 @@ class DecisionSignalOutcomeRepository:
         horizons: Optional[List[str]] = None,
         statuses: Optional[List[str]] = None,
         stock_codes: Optional[List[str]] = None,
+        market: Optional[str] = None,
     ) -> List[OutcomeStatsRow]:
         conditions = [DecisionSignalOutcomeRecord.engine_version == engine_version]
         if horizons:
@@ -191,6 +194,8 @@ class DecisionSignalOutcomeRepository:
             conditions.append(DecisionSignalRecord.status.in_(statuses))
         if stock_codes:
             conditions.append(DecisionSignalRecord.stock_code.in_(stock_codes))
+        if market and market != "all":
+            conditions.append(DecisionSignalOutcomeRecord.market == market)
         with self.db.get_session() as session:
             rows = session.execute(
                 select(
@@ -198,6 +203,7 @@ class DecisionSignalOutcomeRepository:
                     DecisionSignalRecord.decision_profile,
                     DecisionSignalRecord.metadata_json,
                     DecisionSignalRecord.stock_code,
+                    DecisionSignalRecord.created_at,
                 )
                 .join(DecisionSignalRecord, DecisionSignalRecord.id == DecisionSignalOutcomeRecord.signal_id)
                 .where(and_(*conditions))
@@ -208,8 +214,9 @@ class DecisionSignalOutcomeRepository:
                     decision_profile=decision_profile,
                     metadata_json=metadata_json,
                     stock_code=stock_code,
+                    signal_created_at=signal_created_at,
                 )
-                for outcome, decision_profile, metadata_json, stock_code in rows
+                for outcome, decision_profile, metadata_json, stock_code, signal_created_at in rows
             ]
 
     def get_feedback(self, *, signal_id: int) -> Optional[DecisionSignalFeedbackRecord]:

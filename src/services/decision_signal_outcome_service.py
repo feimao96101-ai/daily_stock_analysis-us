@@ -367,6 +367,7 @@ class DecisionSignalOutcomeService:
         horizons: Optional[List[str]] = None,
         engine_version: Optional[str] = None,
         statuses: Optional[List[str]] = None,
+        market: Optional[str] = None,
     ) -> Dict[str, Any]:
         engine_version_norm = str(engine_version or DECISION_SIGNAL_OUTCOME_ENGINE_VERSION).strip()
         horizons_norm = self._normalize_horizons(horizons)
@@ -375,10 +376,19 @@ class DecisionSignalOutcomeService:
             if statuses
             else list(DEFAULT_STATS_STATUSES)
         )
+        market_norm: Optional[str] = None
+        if market is not None and str(market).strip():
+            raw_market = str(market).strip().lower()
+            if raw_market == "all":
+                market_norm = "all"
+            else:
+                market_norm = self._normalize_enum(raw_market, frozenset({"us", "cn", "hk"}), "market")
+
         stats_rows = self.repo.list_stats_rows(
             engine_version=engine_version_norm,
             horizons=horizons_norm,
             statuses=statuses_norm,
+            market=market_norm,
         )
         rows = [stats_row.outcome for stats_row in stats_rows]
         dimensions = (
@@ -395,8 +405,29 @@ class DecisionSignalOutcomeService:
             dimension: self._breakdown(rows, dimension)
             for dimension in dimensions
         }
+        dedup = self._summarize_deduplicated(stats_rows)
+        # 无论当前查看全市场还是单市场，均附带美股单列去重摘要，方便前端统一对照
+        if market_norm == "us":
+            us_summary = dict(dedup)
+            us_summary["market_scope"] = "us"
+        else:
+            if market_norm in (None, "all"):
+                us_rows = [sr for sr in stats_rows if str(sr.outcome.market or "").strip().lower() == "us"]
+            else:
+                us_rows = self.repo.list_stats_rows(
+                    engine_version=engine_version_norm,
+                    horizons=horizons_norm,
+                    statuses=statuses_norm,
+                    market="us",
+                )
+            us_summary = self._summarize_deduplicated(us_rows)
+            us_summary["market_scope"] = "us"
+
         return {
             **self._aggregate(rows),
+            "market_scope": market_norm or "all",
+            **dedup,
+            "us_summary": us_summary,
             "engine_version": engine_version_norm,
             "horizons": horizons_norm,
             "statuses": statuses_norm,
@@ -1097,4 +1128,114 @@ class DecisionSignalOutcomeService:
             "hit_rate_pct": round(hit / denominator * 100, 2) if denominator else None,
             "avg_stock_return_pct": round(sum(returns) / len(returns), 4) if returns else None,
             "unable_reasons": dict(sorted(unable_reasons.items())),
+        }
+
+    @staticmethod
+    def _direction_polarity(direction_expected: Optional[str]) -> Optional[str]:
+        val = str(direction_expected or "").strip().lower()
+        if val in ("up", "not_down"):
+            return "bullish"
+        if val in ("down", "not_up"):
+            return "bearish"
+        return None
+
+    @classmethod
+    def _summarize_deduplicated(cls, stats_rows: List[OutcomeStatsRow]) -> Dict[str, Any]:
+        """按 (market, stock_code, anchor_date, horizon) 预先确定规则去重，严禁事后挑选命中记录。
+
+        规则：
+        1. 仅对可判定方向的已完成记录（outcome in {'hit', 'miss'}）计入有效方向组；
+        2. 同组内出现多空方向冲突时，记录为 conflict_group_count 且不计入有效命中，避免事后挑选；
+        3. 同组无冲突时，严格按观察窗口前最后一次已发布信号（signal_created_at, signal_id 最大）选取唯一代表；
+        4. 去重有效组数 < 30（MIN_PROFILE_CALIBRATION_SAMPLE_SIZE）时，标明“样本不足”且 effective_hit_rate_pct=None。
+        """
+        raw_total = len(stats_rows)
+        completed_rows = [sr for sr in stats_rows if sr.outcome.eval_status == "completed"]
+        directional_rows = [sr for sr in completed_rows if sr.outcome.outcome in ("hit", "miss")]
+        neutral_rows = [sr for sr in completed_rows if sr.outcome.outcome == "neutral"]
+
+        grouped_dir: Dict[Tuple[str, str, str, str], List[OutcomeStatsRow]] = defaultdict(list)
+        for sr in directional_rows:
+            o = sr.outcome
+            key = (
+                str(o.market or "unknown").strip().lower(),
+                str(sr.stock_code or o.signal_id).strip().upper(),
+                str(o.anchor_date or "unknown"),
+                str(o.horizon or "unknown").strip().lower(),
+            )
+            grouped_dir[key].append(sr)
+
+        neutral_groups = {
+            (
+                str(sr.outcome.market or "unknown").strip().lower(),
+                str(sr.stock_code or sr.outcome.signal_id).strip().upper(),
+                str(sr.outcome.anchor_date or "unknown"),
+                str(sr.outcome.horizon or "unknown").strip().lower(),
+            )
+            for sr in neutral_rows
+        }
+
+        dedup_hit = 0
+        dedup_miss = 0
+        conflict_groups = 0
+        dedup_returns: List[float] = []
+
+        for _key, group in grouped_dir.items():
+            polarities = {
+                p for sr in group if (p := cls._direction_polarity(sr.outcome.direction_expected)) is not None
+            }
+            if len(polarities) > 1:
+                conflict_groups += 1
+                continue
+            # 预先确定规则：按发布时间/signal_id 取观察窗口前最后一次已发布信号（与事后 outcome 无关）
+            chosen = max(
+                group,
+                key=lambda sr: (
+                    sr.signal_created_at or sr.outcome.created_at or datetime.min,
+                    int(sr.outcome.signal_id or 0),
+                ),
+            )
+            if chosen.outcome.outcome == "hit":
+                dedup_hit += 1
+            elif chosen.outcome.outcome == "miss":
+                dedup_miss += 1
+            if chosen.outcome.stock_return_pct is not None:
+                dedup_returns.append(float(chosen.outcome.stock_return_pct))
+
+        dedup_group_count = dedup_hit + dedup_miss
+        min_groups = MIN_PROFILE_CALIBRATION_SAMPLE_SIZE
+        sample_sufficient = dedup_group_count >= min_groups
+        effective_hit_rate = (
+            round(dedup_hit / dedup_group_count * 100, 2)
+            if sample_sufficient and dedup_group_count > 0
+            else None
+        )
+        sufficiency_label = "样本充足" if sample_sufficient else "样本不足"
+        if sample_sufficient and effective_hit_rate is not None:
+            headline = (
+                f"可判定方向 {len(directional_rows)} 条，去重后 {dedup_group_count} 组，"
+                f"去重命中率 {effective_hit_rate:.2f}%"
+            )
+        else:
+            headline = f"可判定方向 {len(directional_rows)} 条，去重后 {dedup_group_count} 组，样本不足"
+
+        return {
+            "raw_total": raw_total,
+            "directional_count": len(directional_rows),
+            "deduplicated_group_count": dedup_group_count,
+            "deduplicated_hit": dedup_hit,
+            "deduplicated_miss": dedup_miss,
+            "deduplicated_neutral": len(neutral_groups),
+            "conflict_group_count": conflict_groups,
+            "dedup_rule": "latest_published_before_window_per_stock_date_horizon",
+            "minimum_sample_groups": min_groups,
+            "sample_sufficient": sample_sufficient,
+            "sample_sufficiency_label": sufficiency_label,
+            "effective_hit_rate_pct": effective_hit_rate,
+            "deduplicated_avg_stock_return_pct": (
+                round(sum(dedup_returns) / len(dedup_returns), 4) if dedup_returns else None
+            ),
+            "avg_account_net_return_pct": None,
+            "account_pnl_status": "unavailable_no_ledger_fill",
+            "headline_summary": headline,
         }

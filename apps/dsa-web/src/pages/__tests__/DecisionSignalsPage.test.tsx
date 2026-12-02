@@ -1897,4 +1897,58 @@ describe('DecisionSignalsPage', () => {
       expect(decisionSignalsApi.updateStatus).toHaveBeenCalledWith(7, { status });
     });
   });
+
+  it('defaults to US stats scope, hides headline percentage when sampleSufficient is false, and allows switching to all markets', async () => {
+    vi.mocked(decisionSignalsApi.getOutcomeStats)
+      .mockResolvedValueOnce({
+        ...outcomeStats,
+        marketScope: 'us',
+        total: 149,
+        rawTotal: 149,
+        completed: 10,
+        unable: 139,
+        hit: 8,
+        miss: 0,
+        neutral: 2,
+        directionalCount: 8,
+        deduplicatedGroupCount: 3,
+        minimumSampleGroups: 30,
+        sampleSufficient: false,
+        sampleSufficiencyLabel: '样本不足',
+        hitRatePct: 100,
+        effectiveHitRatePct: null,
+        avgStockReturnPct: -0.9156,
+        avgAccountNetReturnPct: null,
+        headlineSummary: '可判定方向 8 条，去重后 3 组，样本不足',
+        unableReasons: { non_directional_action: 132, insufficient_forward_bars: 7 },
+      })
+      .mockResolvedValueOnce({
+        ...outcomeStats,
+        marketScope: 'all',
+        total: 150,
+        rawTotal: 150,
+        directionalCount: 9,
+        deduplicatedGroupCount: 4,
+        sampleSufficient: false,
+        sampleSufficiencyLabel: '样本不足',
+        effectiveHitRatePct: null,
+        headlineSummary: '可判定方向 9 条，去重后 4 组，样本不足',
+      });
+
+    renderPage();
+
+    expect(await screen.findByTestId('outcome-stats-headline')).toHaveTextContent(
+      '可判定方向 8 条，去重后 3 组，样本不足',
+    );
+    expect(screen.getByTestId('outcome-stats-hit-rate')).toHaveTextContent('样本不足');
+    expect(screen.getByTestId('outcome-stats-hit-rate')).not.toHaveTextContent('100%');
+    expect(screen.getByTestId('outcome-stats-dedup-groups')).toHaveTextContent('3');
+    expect(decisionSignalsApi.getOutcomeStats).toHaveBeenCalledWith({ market: 'us' });
+
+    fireEvent.click(screen.getByTestId('stats-scope-all'));
+    expect(await screen.findByTestId('outcome-stats-headline')).toHaveTextContent(
+      '可判定方向 9 条，去重后 4 组，样本不足',
+    );
+    expect(decisionSignalsApi.getOutcomeStats).toHaveBeenLastCalledWith({ market: 'all' });
+  });
 });

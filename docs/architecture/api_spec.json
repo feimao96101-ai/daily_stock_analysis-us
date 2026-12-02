@@ -2044,6 +2044,24 @@
               ],
               "title": "Statuses"
             }
+          },
+          {
+            "name": "market",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "市场范围过滤：us / cn / hk / all",
+              "title": "Market"
+            },
+            "description": "市场范围过滤：us / cn / hk / all"
           }
         ],
         "responses": {
@@ -4157,55 +4175,219 @@
         "description": "Structured investment thesis extracted from a report."
       },
       "StockQuote": {
-        "type": "object",
-        "description": "股票实时行情",
         "properties": {
           "stock_code": {
-            "type": "string"
+            "type": "string",
+            "title": "Stock Code",
+            "description": "股票代码"
           },
           "stock_name": {
-            "type": "string"
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Stock Name",
+            "description": "股票名称"
           },
           "current_price": {
-            "type": "number"
+            "type": "number",
+            "title": "Current Price",
+            "description": "当前价格"
           },
           "change": {
-            "type": "number",
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Change",
             "description": "涨跌额"
           },
           "change_percent": {
-            "type": "number",
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Change Percent",
             "description": "涨跌幅 (%)"
           },
           "open": {
-            "type": "number"
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Open",
+            "description": "开盘价"
           },
           "high": {
-            "type": "number"
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "High",
+            "description": "最高价"
           },
           "low": {
-            "type": "number"
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Low",
+            "description": "最低价"
           },
           "prev_close": {
-            "type": "number"
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Prev Close",
+            "description": "昨收价"
           },
           "volume": {
-            "type": "number",
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Volume",
             "description": "成交量（股）"
           },
           "amount": {
-            "type": "number",
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Amount",
             "description": "成交额（元）"
           },
           "update_time": {
-            "type": "string",
-            "format": "date-time"
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Update Time",
+            "description": "本系统生成响应的时间"
+          },
+          "source": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Source",
+            "description": "行情来源"
+          },
+          "provider_timestamp": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Provider Timestamp",
+            "description": "数据源的行情时间"
+          },
+          "quote_date": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Quote Date",
+            "description": "数据源提供的交易日期"
+          },
+          "fetched_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Fetched At",
+            "description": "系统获取行情的时间"
+          },
+          "is_stale": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Is Stale",
+            "description": "行情是否超出时效阈值，未知时为空"
           }
         },
+        "type": "object",
         "required": [
           "stock_code",
           "current_price"
-        ]
+        ],
+        "title": "StockQuote",
+        "description": "股票实时行情",
+        "example": {
+          "amount": 18000000000,
+          "change": 15.0,
+          "change_percent": 0.84,
+          "current_price": 1800.0,
+          "high": 1810.0,
+          "low": 1780.0,
+          "open": 1785.0,
+          "prev_close": 1785.0,
+          "stock_code": "600519",
+          "stock_name": "贵州茅台",
+          "update_time": "2024-01-01T15:00:00",
+          "volume": 10000000
+        }
       },
       "SystemConfigFieldSchema": {
         "type": "object",
@@ -6829,6 +7011,11 @@
             "type": "string",
             "title": "Engine Version"
           },
+          "market_scope": {
+            "type": "string",
+            "title": "Market Scope",
+            "default": "all"
+          },
           "horizons": {
             "anyOf": [
               {
@@ -6854,6 +7041,11 @@
             "type": "integer",
             "title": "Total"
           },
+          "raw_total": {
+            "type": "integer",
+            "title": "Raw Total",
+            "default": 0
+          },
           "completed": {
             "type": "integer",
             "title": "Completed"
@@ -6874,6 +7066,56 @@
             "type": "integer",
             "title": "Neutral"
           },
+          "directional_count": {
+            "type": "integer",
+            "title": "Directional Count",
+            "default": 0
+          },
+          "deduplicated_group_count": {
+            "type": "integer",
+            "title": "Deduplicated Group Count",
+            "default": 0
+          },
+          "deduplicated_hit": {
+            "type": "integer",
+            "title": "Deduplicated Hit",
+            "default": 0
+          },
+          "deduplicated_miss": {
+            "type": "integer",
+            "title": "Deduplicated Miss",
+            "default": 0
+          },
+          "deduplicated_neutral": {
+            "type": "integer",
+            "title": "Deduplicated Neutral",
+            "default": 0
+          },
+          "conflict_group_count": {
+            "type": "integer",
+            "title": "Conflict Group Count",
+            "default": 0
+          },
+          "dedup_rule": {
+            "type": "string",
+            "title": "Dedup Rule",
+            "default": "latest_published_before_window_per_stock_date_horizon"
+          },
+          "minimum_sample_groups": {
+            "type": "integer",
+            "title": "Minimum Sample Groups",
+            "default": 30
+          },
+          "sample_sufficient": {
+            "type": "boolean",
+            "title": "Sample Sufficient",
+            "default": false
+          },
+          "sample_sufficiency_label": {
+            "type": "string",
+            "title": "Sample Sufficiency Label",
+            "default": "样本不足"
+          },
           "hit_rate_pct": {
             "anyOf": [
               {
@@ -6885,6 +7127,17 @@
             ],
             "title": "Hit Rate Pct"
           },
+          "effective_hit_rate_pct": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Effective Hit Rate Pct"
+          },
           "avg_stock_return_pct": {
             "anyOf": [
               {
@@ -6895,6 +7148,50 @@
               }
             ],
             "title": "Avg Stock Return Pct"
+          },
+          "deduplicated_avg_stock_return_pct": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Deduplicated Avg Stock Return Pct"
+          },
+          "avg_account_net_return_pct": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Avg Account Net Return Pct"
+          },
+          "account_pnl_status": {
+            "type": "string",
+            "title": "Account Pnl Status",
+            "default": "unavailable_no_ledger_fill"
+          },
+          "headline_summary": {
+            "type": "string",
+            "title": "Headline Summary",
+            "default": ""
+          },
+          "us_summary": {
+            "anyOf": [
+              {
+                "additionalProperties": true,
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Us Summary"
           },
           "unable_reasons": {
             "additionalProperties": {

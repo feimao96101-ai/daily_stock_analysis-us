@@ -835,6 +835,17 @@ class DecisionSignalService:
             )
         created_at = self._parse_datetime(payload.get("_created_at_override"))
 
+        if not isinstance(metadata, dict):
+            metadata = {}
+        else:
+            metadata = dict(metadata)
+        # 从新信号起自动保存当时的持仓快照；未同步持仓缓存时保守记为 unknown，不编造空仓
+        if not str(metadata.get("holding_state") or "").strip():
+            snapshot_state = self._snapshot_holding_state(market=market, stock_code=stock_code)
+            if snapshot_state != "unknown":
+                metadata["holding_state"] = snapshot_state
+                metadata["holding_snapshot_at"] = utc_naive_now().isoformat(timespec="seconds") + "Z"
+
         fields: Dict[str, Any] = {
             "stock_code": stock_code,
             "stock_name": self._optional_public_text(payload.get("stock_name"), "stock_name", max_length=64),
@@ -1094,6 +1105,16 @@ class DecisionSignalService:
             market_norm = self._normalize_market(market)
             normalized.add((market_norm, self._normalize_stock_code(symbol, market=market_norm)))
         return normalized
+
+    def _snapshot_holding_state(self, *, market: str, stock_code: str) -> str:
+        """读取当前本地持仓缓存，为新信号打上当时的持仓快照（holding / empty / unknown）。"""
+        try:
+            identities = self._cached_holding_identities(account_id=None)
+        except Exception:
+            return "unknown"
+        if not identities:
+            return "unknown"
+        return "holding" if (market, stock_code) in identities else "empty"
 
     @classmethod
     def _stock_filter_codes(

@@ -220,16 +220,34 @@ class DecisionSignalProfileCalibration(BaseModel):
 
 class DecisionSignalOutcomeStatsResponse(BaseModel):
     engine_version: str
+    market_scope: str = "all"
     horizons: Optional[List[str]] = None
     statuses: List[str] = Field(default_factory=list)
     total: int
+    raw_total: int = 0
     completed: int
     unable: int
     hit: int
     miss: int
     neutral: int
+    directional_count: int = 0
+    deduplicated_group_count: int = 0
+    deduplicated_hit: int = 0
+    deduplicated_miss: int = 0
+    deduplicated_neutral: int = 0
+    conflict_group_count: int = 0
+    dedup_rule: str = "latest_published_before_window_per_stock_date_horizon"
+    minimum_sample_groups: int = 30
+    sample_sufficient: bool = False
+    sample_sufficiency_label: str = "样本不足"
     hit_rate_pct: Optional[float] = None
+    effective_hit_rate_pct: Optional[float] = None
     avg_stock_return_pct: Optional[float] = None
+    deduplicated_avg_stock_return_pct: Optional[float] = None
+    avg_account_net_return_pct: Optional[float] = None
+    account_pnl_status: str = "unavailable_no_ledger_fill"
+    headline_summary: str = ""
+    us_summary: Optional[Dict[str, Any]] = None
     unable_reasons: Dict[str, int] = Field(default_factory=dict)
     breakdowns: Dict[str, List[DecisionSignalOutcomeStatsBucket]] = Field(default_factory=dict)
     profile_calibration: DecisionSignalProfileCalibration

@@ -290,16 +290,32 @@ export interface DecisionSignalProfileCalibration {
 
 export interface DecisionSignalOutcomeStatsResponse {
   engineVersion: string;
+  marketScope?: string;
   horizons?: DecisionSignalHorizon[] | null;
   statuses: DecisionSignalStatus[];
   total: number;
+  rawTotal?: number;
   completed: number;
   unable: number;
   hit: number;
   miss: number;
   neutral: number;
+  directionalCount?: number;
+  deduplicatedGroupCount?: number;
+  deduplicatedHit?: number;
+  deduplicatedMiss?: number;
+  deduplicatedNeutral?: number;
+  conflictGroupCount?: number;
+  minimumSampleGroups?: number;
+  sampleSufficient?: boolean;
+  sampleSufficiencyLabel?: string;
   hitRatePct?: number | null;
+  effectiveHitRatePct?: number | null;
   avgStockReturnPct?: number | null;
+  deduplicatedAvgStockReturnPct?: number | null;
+  avgAccountNetReturnPct?: number | null;
+  accountPnlStatus?: string;
+  headlineSummary?: string;
   unableReasons: Record<string, number>;
   breakdowns: Record<string, DecisionSignalOutcomeStatsBucket[]>;
   profileCalibration?: DecisionSignalProfileCalibration;
@@ -309,6 +325,7 @@ export interface DecisionSignalOutcomeStatsParams {
   horizons?: DecisionSignalHorizon[];
   engineVersion?: string;
   statuses?: DecisionSignalStatus[];
+  market?: 'us' | 'cn' | 'hk' | 'all' | string;
 }
 
 export interface DecisionSignalFeedbackItem {

@@ -403,6 +403,7 @@ const DecisionSignalsPage: React.FC = () => {
   const [pendingStatus, setPendingStatus] = useState<PendingStatusChange | null>(null);
   const [statusUpdating, setStatusUpdating] = useState(false);
   const [outcomeStats, setOutcomeStats] = useState<DecisionSignalOutcomeStatsResponse | null>(null);
+  const [statsMarketScope, setStatsMarketScope] = useState<'us' | 'all'>('us');
   const [statsLoading, setStatsLoading] = useState(true);
   const [statsError, setStatsError] = useState<ParsedApiError | null>(null);
   const [stockDraft, setStockDraft] = useState('');
@@ -531,7 +532,7 @@ const DecisionSignalsPage: React.FC = () => {
     statsRequestIdRef.current = requestId;
     setStatsLoading(true);
     try {
-      const response = await decisionSignalsApi.getOutcomeStats();
+      const response = await decisionSignalsApi.getOutcomeStats({ market: statsMarketScope });
       if (statsRequestIdRef.current !== requestId) return;
       setOutcomeStats(response);
       setStatsError(null);
@@ -544,7 +545,7 @@ const DecisionSignalsPage: React.FC = () => {
         setStatsLoading(false);
       }
     }
-  }, []);
+  }, [statsMarketScope]);
 
   useEffect(() => {
     void loadSignals();
@@ -1400,7 +1401,42 @@ const DecisionSignalsPage: React.FC = () => {
         ) : null}
 
         <Card title={t('decisionSignals.statsTitle')} subtitle={t('decisionSignals.statsDescription')} padding="md">
-          <p className="mb-3 text-sm text-secondary-text">{t('decisionSignals.statsGlobalScope')}</p>
+          <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
+            <div>
+              <p className="text-sm text-secondary-text">{t('decisionSignals.statsGlobalScope')}</p>
+              <p className="mt-0.5 text-xs text-muted-text">
+                {statsMarketScope === 'us'
+                  ? '市场范围：美股单列（排除中国市场记录，按股票/日期/周期去重，满 30 组才展示命中率）'
+                  : '市场范围：全市场（含所有市场记录，按股票/日期/周期去重，满 30 组才展示命中率）'}
+              </p>
+            </div>
+            <div className="flex items-center gap-1.5" role="group" aria-label="统计市场范围">
+              <button
+                type="button"
+                data-testid="stats-scope-us"
+                onClick={() => setStatsMarketScope('us')}
+                className={`rounded-lg border px-2.5 py-1 text-xs font-medium transition-colors ${
+                  statsMarketScope === 'us'
+                    ? 'border-primary/70 bg-primary/15 text-foreground'
+                    : 'border-border/60 bg-card/50 text-secondary-text hover:text-foreground'
+                }`}
+              >
+                美股（默认）
+              </button>
+              <button
+                type="button"
+                data-testid="stats-scope-all"
+                onClick={() => setStatsMarketScope('all')}
+                className={`rounded-lg border px-2.5 py-1 text-xs font-medium transition-colors ${
+                  statsMarketScope === 'all'
+                    ? 'border-primary/70 bg-primary/15 text-foreground'
+                    : 'border-border/60 bg-card/50 text-secondary-text hover:text-foreground'
+                }`}
+              >
+                全市场
+              </button>
+            </div>
+          </div>
           {statsError ? (
             <ApiErrorAlert
               error={{ ...statsError, title: t('decisionSignals.statsErrorTitle') }}
@@ -1410,15 +1446,42 @@ const DecisionSignalsPage: React.FC = () => {
           ) : statsLoading ? (
             <p className="text-sm text-secondary-text">{t('common.loading')}...</p>
           ) : outcomeStats && outcomeStats.total > 0 ? (
-            <div>
-              <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-5">
+            <div className="space-y-3">
+              {outcomeStats.headlineSummary ? (
+                <div
+                  data-testid="outcome-stats-headline"
+                  className="rounded-xl border border-warning/40 bg-warning/5 px-3 py-2 text-xs font-medium text-foreground"
+                >
+                  {outcomeStats.headlineSummary}
+                </div>
+              ) : null}
+              <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-6">
                 <div className="rounded-xl border border-border/60 bg-elevated/40 px-3 py-3">
                   <p className="text-xs text-secondary-text">{t('decisionSignals.statsTotal')}</p>
-                  <p className="mt-1 text-2xl font-semibold text-foreground">{outcomeStats.total}</p>
+                  <p className="mt-1 text-2xl font-semibold text-foreground">{outcomeStats.rawTotal ?? outcomeStats.total}</p>
+                  <p className="mt-0.5 text-[11px] text-muted-text">可评估 {outcomeStats.completed}</p>
+                </div>
+                <div className="rounded-xl border border-border/60 bg-elevated/40 px-3 py-3">
+                  <p className="text-xs text-secondary-text">去重有效组数</p>
+                  <p className="mt-1 text-2xl font-semibold text-foreground" data-testid="outcome-stats-dedup-groups">
+                    {outcomeStats.deduplicatedGroupCount ?? '--'}
+                  </p>
+                  <p className="mt-0.5 text-[11px] text-muted-text">
+                    门槛 ≥ {outcomeStats.minimumSampleGroups ?? 30} 组
+                  </p>
                 </div>
                 <div className="rounded-xl border border-border/60 bg-elevated/40 px-3 py-3">
                   <p className="text-xs text-secondary-text">{t('decisionSignals.statsHitRate')}</p>
-                  <p className="mt-1 text-2xl font-semibold text-success">{formatStatPercent(outcomeStats.hitRatePct)}</p>
+                  <p
+                    data-testid="outcome-stats-hit-rate"
+                    className={`mt-1 text-2xl font-semibold ${
+                      outcomeStats.sampleSufficient === false ? 'text-warning' : 'text-success'
+                    }`}
+                  >
+                    {outcomeStats.sampleSufficient === false
+                      ? outcomeStats.sampleSufficiencyLabel || '样本不足'
+                      : formatStatPercent(outcomeStats.effectiveHitRatePct ?? outcomeStats.hitRatePct)}
+                  </p>
                 </div>
                 <div className="rounded-xl border border-border/60 bg-elevated/40 px-3 py-3">
                   <p className="text-xs text-secondary-text">{t('decisionSignals.outcome.hit')}</p>
@@ -1433,6 +1496,18 @@ const DecisionSignalsPage: React.FC = () => {
                   <p className="mt-1 text-2xl font-semibold text-warning">{outcomeStats.unable}</p>
                 </div>
               </div>
+              {Object.keys(outcomeStats.unableReasons || {}).length > 0 ? (
+                <p className="text-xs text-muted-text" data-testid="outcome-stats-unable-reasons">
+                  无法评估原因：
+                  {Object.entries(outcomeStats.unableReasons)
+                    .map(([k, v]) => `${k} (${v})`)
+                    .join(' · ')}
+                  {typeof outcomeStats.avgStockReturnPct === 'number'
+                    ? ` ｜ 标的区间平均涨跌：${outcomeStats.avgStockReturnPct.toFixed(2)}%（非账户盈亏）`
+                    : ''}
+                  {outcomeStats.avgAccountNetReturnPct == null ? ' ｜ 账户扣费后盈亏：暂无账本成交' : ''}
+                </p>
+              ) : null}
               {outcomeStats.profileCalibration ? (
                 <DecisionSignalProfileCalibration calibration={outcomeStats.profileCalibration} />
               ) : null}

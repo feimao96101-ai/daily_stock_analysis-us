@@ -102,7 +102,7 @@ def get_factors(
     try:
         panel = get_quant_service().get_panel(targets, days=days)
     except Exception as exc:  # 量化面板失败不应影响主报告
-        logger.error("Alpha158 因子计算失败: %s", exc, exc_info=True)
+        logger.error("Alpha158 factor computation failed: %s", exc, exc_info=True)
         return QuantPanelResponse(
             available=False,
             reason="internal_error",

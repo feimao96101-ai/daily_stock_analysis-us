@@ -202,24 +202,34 @@ def check_no_lookahead(
     if cut < 3 or cut >= n - 2:
         raise ValueError(f"cutoff_index={cut} 超出合理范围 [3, {n - 3}]")
 
-    base_out = signal_fn(prices_df.copy())
-    perturbed = prices_df.copy()
+    prices = prices_df.astype(float)
+    future = prices.iloc[cut:].to_numpy()
+    if not np.any(np.isfinite(future) & (future != 0.0)):
+        return {
+            "passed": False,
+            "cutoff_index": cut,
+            "max_abs_diff": 0.0,
+            "mismatched_cells": 0,
+            "detail": "切点后没有可扰动的有效价格，证据不足。",
+        }
+
+    base_out = signal_fn(prices.copy())
+    perturbed = prices.copy()
     rng = np.random.default_rng(seed)
-    future_rows = n - cut
-    multipliers = rng.uniform(0.5, 1.8, size=(future_rows, perturbed.shape[1]))
-    perturbed.iloc[cut:] = perturbed.iloc[cut:].to_numpy(dtype=float) * multipliers
+    multipliers = rng.uniform(0.5, 1.8, size=future.shape)
+    perturbed.iloc[cut:] = future * multipliers
     pert_out = signal_fn(perturbed)
 
     base_pre = base_out.iloc[:cut]
     pert_pre = pert_out.iloc[:cut]
 
-    if base_pre.shape != pert_pre.shape:
+    if not base_pre.index.equals(pert_pre.index) or not base_pre.columns.equals(pert_pre.columns):
         return {
             "passed": False,
             "cutoff_index": cut,
             "max_abs_diff": float("inf"),
             "mismatched_cells": -1,
-            "detail": f"输出形状变化: {base_pre.shape} vs {pert_pre.shape}",
+            "detail": "切点前输出的交易日或标的标签发生变化。",
         }
 
     b_arr = base_pre.to_numpy(dtype=float)
@@ -234,16 +244,19 @@ def check_no_lookahead(
     finite_diff = valid_diff[np.isfinite(valid_diff)]
     max_diff = float(finite_diff.max()) if finite_diff.size else (0.0 if mismatched == 0 else float("inf"))
 
-    passed = mismatched == 0
+    comparable_cells = int(np.sum(np.isfinite(b_arr) & np.isfinite(p_arr)))
+    passed = mismatched == 0 and comparable_cells > 0
+    if comparable_cells == 0 and mismatched == 0:
+        detail = "切点前没有可比较的有效信号，证据不足。"
+    elif passed:
+        detail = "通过：切点后极端扰动对切点前信号零影响（无前视泄露）。"
+    else:
+        detail = f"失败：检测到 {mismatched} 个切点前单元格受未来数据影响（最大偏差 {max_diff:.6g}）。"
     return {
         "passed": passed,
         "cutoff_index": cut,
         "cutoff_date": str(prices_df.index[cut - 1]),
         "max_abs_diff": max_diff,
         "mismatched_cells": mismatched,
-        "detail": (
-            "通过：切点后极端扰动对切点前信号零影响（无前视泄露）。"
-            if passed
-            else f"失败：检测到 {mismatched} 个切点前单元格受未来数据影响（最大偏差 {max_diff:.6g}）。"
-        ),
+        "detail": detail,
     }

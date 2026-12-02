@@ -279,3 +279,24 @@ class TestVibeTradingDiscoveryAndRealQuantDB:
 
         sp500_ds = next(d for d in man["datasets"] if d["dataset_id"] == "sp500_daily_3y")
         assert sp500_ds["date_end"] >= "2026-12-01"
+
+
+
+@pytest.mark.parametrize("stored_symbol", ["BRK-B", "BRK.B"])
+def test_daily_chart_accepts_us_share_class_alias(tmp_path, monkeypatch, stored_symbol):
+    from api.app import create_app
+    from api.v1.endpoints import quant
+    from fastapi.testclient import TestClient
+
+    dataset = tmp_path / "daily.parquet"
+    pd.DataFrame(
+        {"code": [stored_symbol], "date": ["2026-12-01"], "open": [10], "high": [11],
+         "low": [9], "close": [10], "volume": [100]},
+    ).to_parquet(dataset)
+    monkeypatch.setattr(quant, "DEFAULT_SP500_PARQUET", dataset)
+    client = TestClient(create_app())
+    dot = client.get("/api/v1/quant/data/daily/BRK.B").json()
+    hyphen = client.get("/api/v1/quant/data/daily/BRK-B").json()
+    assert dot["count"] == hyphen["count"] == 1
+    assert dot["ticker"] == "BRK.B"
+    assert dot["bars"][0]["close"] == hyphen["bars"][0]["close"]

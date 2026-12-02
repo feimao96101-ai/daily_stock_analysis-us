@@ -493,6 +493,26 @@ class TestQlibPITAndNoLookahead:
 
         gate_leaky = evaluate_validation_gate(no_lookahead_report=leaky_res)
         assert gate_leaky["passed"] is False
+        empty_res = check_no_lookahead(lambda df: df * np.nan, prices, cutoff_index=25)
+        assert empty_res["passed"] is False
+        assert "证据不足" in empty_res["detail"]
+
+        def with_leaky_labels(df):
+            return pd.DataFrame(0, index=df.index, columns=[str(x) for x in df.iloc[-1]])
+
+        mismatched_labels = check_no_lookahead(with_leaky_labels, prices, cutoff_index=25)
+        assert mismatched_labels["passed"] is False
+
+        integer_prices = prices.astype(int)
+        assert check_no_lookahead(lambda df: df.pct_change(5), integer_prices, cutoff_index=25)["passed"]
+
+        missing_future = prices.copy()
+        missing_future.iloc[25:] = np.nan
+        missing_future_res = check_no_lookahead(lambda df: df, missing_future, cutoff_index=25)
+        assert missing_future_res["passed"] is False
+        assert "没有可扰动" in missing_future_res["detail"]
+
+
 
 
 class TestAlphalensTearsheetAndEvidenceBoundary:

@@ -1570,9 +1570,13 @@ Backtesting triggers automatically after the daily analysis flow completes (non-
 
 ## Local WebUI Management Interface
 
+The stock quote API and stock profile distinguish the provider timestamp, fetch time, and response time. The profile marks a quote as partial if it is stale or its freshness cannot be verified. Price and percentage-change alerts skip quotes explicitly marked stale. Dry runs and background alert evaluations record the skipped evaluation as degraded.
+
 The WebUI and FastAPI API share the same service process. After startup, use the browser workspace for configuration management, manual analysis, task progress, historical reports, backtesting, portfolio management, and smart import. Authentication, cloud-server access, and API usage details are covered below.
 
 Smart Import accepts CSV and TXT watchlists saved as UTF-8 (with or without a byte-order mark), GBK, or UTF-16 (little- or big-endian with a byte-order mark).
+
+Local US daily bars accept both dotted and hyphenated share-class symbols, such as `BRK.B` and `BRK-B`. The lookahead perturbation check requires comparable finite signals before the cutoff and matching date and symbol labels.
 
 ### FastAPI API Service
 
@@ -1897,6 +1901,8 @@ Default safety boundaries:
 For more questions, please [submit an Issue](https://github.com/ZhuLinsen/daily_stock_analysis/issues)
 
 ## Alpaca stock orders in Portfolio (limit / market)
+
+Access to Alpaca paper and live account details, positions, orders, and approval records requires a local browser and a signed-in admin session. Enable admin authentication (`ADMIN_AUTH_ENABLED=true`) and sign in before using these features. An approval token can only be used from the session that received it.
 
 The top of Portfolio switches between Alpaca paper, Alpaca live and Manual accounts; it opens on paper when paper is connected. With an Alpaca account selected, total assets, position value, cash and the holdings board come straight from the broker. Place order, or Buy / Sell / Close on a row, opens a side panel where you fill in and confirm the order (tick the confirmation, and type live for live orders). After submission the page checks the order every 2 seconds for up to a minute and refreshes holdings once it fills. The Live updates switch (on by default) refreshes positions, prices and P/L every 5 seconds while the page is visible and shows the last update time; turn it off to refresh only with Refresh now. Broker fills are not written into the manual ledger. For manual accounts, risk analysis, manual entry, CSV import and ledger history sit in the collapsed More tools section at the bottom. Portfolio totals and risk figures are reported in USD, new accounts default to US / USD, and the FX card only appears when a non-USD account or position exists.
 

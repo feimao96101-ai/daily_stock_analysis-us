@@ -44,6 +44,7 @@ from api.v1.schemas.quant import (
     QuantTearsheetResponse,
     QuantValidationMethodologyResponse,
 )
+from data_provider.us_index_mapping import get_us_stock_yf_symbol, normalize_us_hyphen_symbol
 from src.quant.cross_check import run_crosscheck_verification
 from src.quant.factor_registry_pipeline import DEFAULT_SP500_PARQUET, sync_sp500_manifest
 from src.quant.governance import HashChainLedger, QuantKillSwitch
@@ -444,13 +445,16 @@ def get_daily_bars(
             status_code=404,
             detail={"error": "daily_parquet_not_found", "message": "本地日线 parquet 不存在"},
         )
+    provider_code = get_us_stock_yf_symbol(tk) or tk
+    alternate_code = normalize_us_hyphen_symbol(tk) or provider_code
+    candidates = list(dict.fromkeys([tk, alternate_code]))
     try:
-        df = pd.read_parquet(DEFAULT_SP500_PARQUET, filters=[("code", "==", tk)])
+        df = pd.read_parquet(DEFAULT_SP500_PARQUET, filters=[("code", "in", candidates)])
     except Exception:
         df = pd.read_parquet(DEFAULT_SP500_PARQUET)
-        df = df[df["code"].astype(str).str.upper() == tk]
-
-    df = df.dropna(subset=["open", "high", "low", "close"]).sort_values("date")
+    codes = df["code"].astype(str).str.upper()
+    selected_code = tk if codes.eq(tk).any() else alternate_code
+    df = df.loc[codes.eq(selected_code)].dropna(subset=["open", "high", "low", "close"]).sort_values("date")
     if df.empty:
         return QuantMinuteBarsResponse(ticker=tk, resample="1D", count=0, bars=[])
 

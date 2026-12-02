@@ -30,6 +30,8 @@ async function loginIfRequired(page: Page) {
 }
 
 test('a paper order only reaches Alpaca after the human approval step', async ({ page }) => {
+  test.skip(!process.env.DSA_WEB_SMOKE_PASSWORD, 'Requires a dedicated authenticated smoke backend.');
+  test.skip(process.env.DSA_WEB_SMOKE_ALPACA_PAPER !== '1', 'This test submits to Alpaca paper and requires explicit opt-in.');
   await loginIfRequired(page);
   const status = await apiJson(page, '/api/v1/manual-trading/paper/status');
   test.skip(!status.configured, 'Alpaca paper credentials are not configured on this backend.');
@@ -37,11 +39,11 @@ test('a paper order only reaches Alpaca after the human approval step', async ({
   await page.goto('/portfolio');
   await page.evaluate(() => sessionStorage.removeItem('dsa.manualTrading.intent'));
   await page.reload();
-  await page.getByRole('button', { name: '模拟／实盘交易' }).click();
-  await expect(page.getByRole('heading', { name: 'Alpaca 限价交易 · 模拟盘' })).toBeVisible();
+  await page.getByRole('button', { name: 'Alpaca 模拟盘' }).click();
+  await page.getByText('高级：撤单、改价、按 AI 信号下单', { exact: true }).click();
+  await expect(page.getByRole('heading', { name: 'Alpaca 股票交易 · 模拟盘' })).toBeVisible();
 
-  // A limit price far below the market price keeps the order open, so it is easy
-  // to clean up afterwards and cannot fill.
+  // A low limit reduces the chance of a simulated fill. The order can remain in the paper account.
   await page.fill('input[placeholder="AAPL"]', SYMBOL);
   await page.fill('input[type="number"][min="1"]', '1');
   await page.fill('input[type="number"][min="0.01"]', '1.00');

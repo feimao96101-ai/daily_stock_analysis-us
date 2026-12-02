@@ -1,4 +1,4 @@
-import { fireEvent, render, screen } from '@testing-library/react';
+import { fireEvent, render, screen, within } from '@testing-library/react';
 import { MemoryRouter } from 'react-router-dom';
 import { afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
 import { ThemeProvider } from '../../theme/ThemeProvider';
@@ -38,7 +38,7 @@ describe('Shell', () => {
   afterEach(() => {
     delete (window as { dsaDesktop?: unknown }).dsaDesktop;
   });
-  it.skip('renders navigation, theme toggle and completion badge', () => {
+  it('renders navigation, theme toggle and completion badge', () => {
     render(
       <MemoryRouter initialEntries={['/chat']}>
         <ThemeProvider>
@@ -49,15 +49,16 @@ describe('Shell', () => {
       </MemoryRouter>
     );
 
-    expect(screen.getAllByRole('button', { name: '切换主题' }).length).toBeGreaterThan(0);
-    expect(screen.getByRole('link', { name: '问股' })).toBeInTheDocument();
-    expect(screen.getByTestId('chat-completion-badge')).toBeInTheDocument();
-    const logoutButton = screen.getByRole('button', { name: '退出' });
+    const sidebar = within(screen.getByRole('complementary', { name: '桌面侧边导航' }));
+    expect(sidebar.getByRole('button', { name: '切换主题' })).toBeInTheDocument();
+    expect(sidebar.getByRole('link', { name: '问股' })).toBeInTheDocument();
+    expect(sidebar.getByTestId('chat-completion-badge')).toBeInTheDocument();
+    const logoutButton = sidebar.getByRole('button', { name: '退出' });
     expect(logoutButton).toBeInTheDocument();
-    expect(logoutButton).toHaveClass('cursor-pointer');
+    expect(logoutButton).toBeEnabled();
   });
 
-  it.skip('opens the theme menu from the sidebar toggle', async () => {
+  it('opens the theme menu from the sidebar toggle', async () => {
     render(
       <MemoryRouter initialEntries={['/chat']}>
         <ThemeProvider>
@@ -68,9 +69,10 @@ describe('Shell', () => {
       </MemoryRouter>
     );
 
-    fireEvent.click(screen.getAllByRole('button', { name: '切换主题' })[0]);
+    const sidebar = within(screen.getByRole('complementary', { name: '桌面侧边导航' }));
+    fireEvent.click(sidebar.getByRole('button', { name: '切换主题' }));
 
-    expect(await screen.findByRole('menu', { name: '主题模式' })).toBeInTheDocument();
+    expect(await sidebar.findByRole('menu', { name: '主题模式' })).toBeInTheDocument();
   });
 
   it('hides the desktop update entry outside Electron runtime', () => {

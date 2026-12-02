@@ -73,6 +73,8 @@ for (const state of ['complete', 'missing-price', 'snapshot-error', 'invalid-top
       await route.fulfill({ json });
     });
     await page.goto('/portfolio');
+    await page.getByRole('button', { name: '手工账户' }).click();
+    await page.getByText('更多工具：风险分析、手工录入、CSV 导入、流水记录', { exact: true }).click();
     const dashboard = page.locator('section').filter({ has: page.getByText('风险与暴露看板', { exact: true }) });
     await expect(dashboard).toBeVisible();
     await expect(page.getByRole('button', { name: '刷新数据', exact: true })).toBeVisible();

@@ -912,6 +912,24 @@ class AlertApiTestCase(unittest.TestCase):
         self.assertEqual(self.client.get("/api/v1/alerts/triggers").json()["total"], 0)
         self.assertEqual(self.client.get("/api/v1/alerts/notifications").json()["total"], 0)
 
+    def test_stale_quote_does_not_trigger_price_or_price_change(self) -> None:
+        for alert_type, parameters in (
+            ("price_cross", {"direction": "above", "price": 1500}),
+            ("price_change_percent", {"direction": "up", "change_pct": 1}),
+        ):
+            with self.subTest(alert_type=alert_type):
+                rule = self._create_rule({"target": "600519", "alert_type": alert_type, "parameters": parameters})
+                with patch(
+                    "src.agent.events.EventMonitor._get_realtime_quote",
+                    new=AsyncMock(return_value=SimpleNamespace(price=1800.0, change_pct=3.0, is_stale=True)),
+                ):
+                    response = self.client.post(f"/api/v1/alerts/rules/{rule['id']}/test")
+                self.assertEqual(response.status_code, 200, response.text)
+                payload = response.json()
+                self.assertFalse(payload["triggered"])
+                self.assertEqual(payload["degraded_count"], 1)
+                self.assertEqual(payload["target_results"][0]["record_status"], "degraded")
+
     def test_dry_run_price_cross_not_triggered_keeps_observed_value(self) -> None:
         rule = self._create_rule()
 

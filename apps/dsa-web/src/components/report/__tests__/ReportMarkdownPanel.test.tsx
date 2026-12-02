@@ -69,22 +69,12 @@ describe('ReportMarkdownPanel', () => {
       return btn;
     });
 
-    vi.useFakeTimers();
     fireEvent.click(markdownButton);
-    await act(async () => {
-      await Promise.resolve();
-      await Promise.resolve();
-    });
-    expect(screen.getByRole('button', { name: '已复制' })).toBeInTheDocument();
+    expect(await screen.findByRole('button', { name: '已复制' })).toBeInTheDocument();
     expect(copiedValues[0]).toBe('# Full Report\n\n**Buy** signal');
 
-    const plainTextButton = screen.getByRole('button', { name: '复制纯文本' });
-    fireEvent.click(plainTextButton);
-    await act(async () => {
-      await Promise.resolve();
-      await Promise.resolve();
-    });
-    expect(copiedValues).toHaveLength(2);
+    fireEvent.click(screen.getByRole('button', { name: '复制纯文本' }));
+    await waitFor(() => expect(copiedValues).toHaveLength(2));
     expect(copiedValues[1]).toContain('Full Report');
     expect(copiedValues[1]).not.toContain('**');
   });

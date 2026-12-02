@@ -189,12 +189,16 @@ describe('UI language-aware formatters', () => {
 
     const RenderPhaseDateChild = () => {
       const { setLanguage, t } = useUiLanguage();
-      const formatted = React.useMemo(() => formatDateTime(sampleIso), [t]);
+      // The translation and the implicit formatter must agree in the same render.
+      const { formatted, homeLabel } = React.useMemo(() => ({
+        formatted: formatDateTime(sampleIso),
+        homeLabel: t('layout.nav.home'),
+      }), [t]);
       return React.createElement(
         React.Fragment,
         null,
         React.createElement('span', { 'data-testid': 'memo-date' }, formatted),
-        React.createElement('button', { type: 'button', onClick: () => setLanguage('en') }, 'to-en'),
+        React.createElement('button', { type: 'button', 'aria-label': homeLabel, onClick: () => setLanguage('en') }, 'to-en'),
       );
     };
 
@@ -204,7 +208,7 @@ describe('UI language-aware formatters', () => {
     );
 
     expect(screen.getByTestId('memo-date').textContent).toBe(expectedZhDateTime);
-    fireEvent.click(screen.getByRole('button', { name: 'to-en' }));
+    fireEvent.click(screen.getByRole('button', { name: '首页' }));
     expect(screen.getByTestId('memo-date').textContent).toBe(expectedEnDateTime);
   });
 });

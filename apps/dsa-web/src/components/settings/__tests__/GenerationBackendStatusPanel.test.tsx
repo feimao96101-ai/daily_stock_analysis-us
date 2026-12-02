@@ -253,7 +253,7 @@ describe('GenerationBackendStatusPanel', () => {
     );
 
     expect(await screen.findByText('Generation backend status')).toBeInTheDocument();
-    expect(screen.getByText('Primary backend')).toBeInTheDocument();
+    expect(await screen.findByText('Primary backend')).toBeInTheDocument();
     expect(screen.getByText('Generation only')).toBeInTheDocument();
     expect(screen.getByRole('button', { name: /JSON smoke test/ })).toBeInTheDocument();
   });

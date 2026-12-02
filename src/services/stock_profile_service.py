@@ -95,6 +95,10 @@ class StockProfileService:
             quote = None
         if not quote:
             return self._unavailable("quote_unavailable", data=None)
+        if quote.get("is_stale") is True:
+            return {"status": "partial", "data": quote, "limitations": ["quote_stale"]}
+        if quote.get("is_stale") is not False:
+            return {"status": "partial", "data": quote, "limitations": ["quote_freshness_unknown"]}
         return {"status": "fresh", "data": quote, "limitations": []}
 
     def _history_block(self, code: str, *, history_days: int) -> Dict[str, Any]:

@@ -3395,10 +3395,10 @@ class DatabaseManager(metaclass=_DatabaseManagerMeta):
                 for offset in range(0, len(codes), batch_size):
                     batch = codes[offset:offset + batch_size]
                     rows = session.execute(grouped.where(AnalysisHistory.code.in_(batch)))
-                    counts_by_code.update(rows.tuples().all())
+                    counts_by_code.update(rows.all())
             else:
                 # An empty history filter (possible for old blank codes) counts all rows.
-                counts_by_code.update(session.execute(grouped).tuples().all())
+                counts_by_code.update(session.execute(grouped).all())
 
         total = sum(counts_by_code.values())
         return {

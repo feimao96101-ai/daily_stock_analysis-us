@@ -63,6 +63,7 @@ class StockService:
             # - pre_close -> prev_close
             # - volume -> volume
             # - amount -> amount
+            source = getattr(quote, "source", None)
             return {
                 "stock_code": getattr(quote, "code", stock_code),
                 "stock_name": getattr(quote, "name", None),
@@ -76,11 +77,16 @@ class StockService:
                 "volume": getattr(quote, "volume", None),
                 "amount": getattr(quote, "amount", None),
                 "update_time": datetime.now().isoformat(),
+                "source": getattr(source, "value", source),
+                "provider_timestamp": getattr(quote, "provider_timestamp", None),
+                "quote_date": getattr(quote, "quote_date", None),
+                "fetched_at": getattr(quote, "fetched_at", None),
+                "is_stale": getattr(quote, "is_stale", None),
             }
             
         except ImportError:
-            logger.warning("DataFetcherManager not found, using placeholder data")
-            return self._get_placeholder_quote(stock_code)
+            logger.warning("DataFetcherManager unavailable, cannot retrieve a stock quote")
+            return None
         except Exception as e:
             logger.error(f"Failed to get realtime quote: {e}", exc_info=True)
             return None
@@ -176,28 +182,3 @@ class StockService:
         except Exception as e:
             logger.error(f"Failed to get historical data: {e}", exc_info=True)
             return {"stock_code": stock_code, "period": period, "data": []}
-    
-    def _get_placeholder_quote(self, stock_code: str) -> Dict[str, Any]:
-        """
-        获取占位行情数据（用于测试）
-        
-        Args:
-            stock_code: 股票代码
-            
-        Returns:
-            占位行情数据
-        """
-        return {
-            "stock_code": stock_code,
-            "stock_name": f"股票{stock_code}",
-            "current_price": 0.0,
-            "change": None,
-            "change_percent": None,
-            "open": None,
-            "high": None,
-            "low": None,
-            "prev_close": None,
-            "volume": None,
-            "amount": None,
-            "update_time": datetime.now().isoformat(),
-        }

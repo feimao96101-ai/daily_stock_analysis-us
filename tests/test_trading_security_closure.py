@@ -13,10 +13,12 @@ Verifies:
 
 from __future__ import annotations
 
+import hashlib
 import json
 import os
 import tempfile
 import unittest
+from contextlib import closing
 from pathlib import Path
 from unittest.mock import patch
 
@@ -100,6 +102,20 @@ class TradingSecurityClosureTest(unittest.TestCase):
             )
             self.assertEqual(r.status_code, 401)
 
+    def test_all_trading_reads_require_a_signed_in_admin_session(self):
+        client = self._client()
+        endpoints = ("account", "status", "orders", "positions", "approval-rules",
+                     "intents", "intents/test-intent", "audit")
+        with patch.object(manual_trading, "trading_request") as broker:
+            for auth_enabled, expected in ((False, 403), (True, 401)):
+                with patch.object(auth, "is_auth_enabled", return_value=auth_enabled):
+                    for mode in ("paper", "live"):
+                        for endpoint in endpoints:
+                            with self.subTest(mode=mode, endpoint=endpoint, auth_enabled=auth_enabled):
+                                response = client.get(f"/{mode}/{endpoint}", headers=self.origin)
+                                self.assertEqual(response.status_code, expected, response.text)
+            broker.assert_not_called()
+
     def test_approval_token_bound_to_issuing_session(self):
         client_a = self._client("session-cookie-A")
         client_b = self._client("session-cookie-B")
@@ -121,6 +137,11 @@ class TradingSecurityClosureTest(unittest.TestCase):
             )
             self.assertEqual(approved.status_code, 200, approved.text)
             token = approved.json()["approval_token"]
+            with closing(approval._prepared_connection()) as conn:
+                row = conn.execute(
+                    "SELECT actor FROM trade_approvals WHERE intent_id = ?", (intent["id"],),
+                ).fetchone()
+            self.assertEqual(row["actor"], hashlib.sha256(b"session-cookie-A").hexdigest()[:16])
 
             # Session B cannot redeem Session A's token
             stolen = client_b.post(
@@ -130,6 +151,15 @@ class TradingSecurityClosureTest(unittest.TestCase):
             )
             self.assertEqual(stolen.status_code, 403)
             broker.assert_not_called()
+
+            broker.side_effect = [
+                None, {"class": "us_equity", "tradable": True}, {"id": "order-1", "status": "accepted"},
+            ]
+            submitted = client_a.post(
+                "/paper/orders", json={"intent_id": intent["id"], "approval_token": token},
+                headers=self.origin,
+            )
+            self.assertEqual(submitted.status_code, 200, submitted.text)
 
     def test_live_market_orders_are_forbidden_while_paper_allows_them(self):
         client = self._client("session-cookie-A")

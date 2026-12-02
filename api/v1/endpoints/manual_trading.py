@@ -164,7 +164,7 @@ def require_trading_session(request: Request) -> str:
     if not auth.is_auth_enabled():
         raise HTTPException(
             403,
-            "Trading write actions require web authentication (ADMIN_AUTH_ENABLED=true).",
+            "Trading requires web authentication (ADMIN_AUTH_ENABLED=true).",
         )
     cookie_value = request.cookies.get(auth.COOKIE_NAME)
     if not cookie_value or not auth.verify_session(cookie_value):
@@ -271,7 +271,7 @@ def public_position(position: dict) -> dict:
 
 @router.get("/{mode}/account")
 def trading_account(mode: TradingMode, request: Request):
-    require_local_browser(request)
+    require_trading_session(request)
     account = trading_request(mode, "GET", "/v2/account")
     if not isinstance(account, dict) or not account.get("id"):
         raise HTTPException(502, "Alpaca returned incomplete account data.")
@@ -280,7 +280,7 @@ def trading_account(mode: TradingMode, request: Request):
 
 @router.get("/{mode}/status")
 def trading_status(mode: TradingMode, request: Request):
-    require_local_browser(request)
+    require_trading_session(request)
     source = credential_source(mode)
     return {"configured": source is not None, "source": source}
 
@@ -325,7 +325,7 @@ def disconnect_trading(mode: TradingMode, request: Request):
 
 @router.get("/{mode}/orders")
 def list_orders(mode: TradingMode, request: Request):
-    require_local_browser(request)
+    require_trading_session(request)
     orders = trading_request(mode, "GET", "/v2/orders", params={"status": "all", "limit": 25})
     if not isinstance(orders, list):
         raise HTTPException(502, "Alpaca returned an invalid order list.")
@@ -334,7 +334,7 @@ def list_orders(mode: TradingMode, request: Request):
 
 @router.get("/{mode}/positions")
 def list_positions(mode: TradingMode, request: Request):
-    require_local_browser(request)
+    require_trading_session(request)
     positions = trading_request(mode, "GET", "/v2/positions")
     if not isinstance(positions, list):
         raise HTTPException(502, "Alpaca returned an invalid position list.")
@@ -348,7 +348,7 @@ def approval_http_error(exc: approval.ApprovalError) -> HTTPException:
 @router.get("/{mode}/approval-rules")
 def approval_rules(mode: TradingMode, request: Request):
     """What the panel has to show before an order can be approved."""
-    require_local_browser(request)
+    require_trading_session(request)
     ttl = approval.approval_ttl_seconds()
     return {
         "mode": mode,
@@ -391,13 +391,13 @@ def create_intent(mode: TradingMode, intent: IntentRequest, request: Request):
 
 @router.get("/{mode}/intents")
 def list_intents(mode: TradingMode, request: Request, status: Optional[str] = Query(None), limit: int = Query(50, ge=1, le=200)):
-    require_local_browser(request)
+    require_trading_session(request)
     return {"intents": approval.list_intents(mode, status=status, limit=limit)}
 
 
 @router.get("/{mode}/intents/{intent_id}")
 def get_intent(mode: TradingMode, intent_id: str, request: Request):
-    require_local_browser(request)
+    require_trading_session(request)
     try:
         return {"intent": approval.get_intent(intent_id)}
     except approval.ApprovalError as exc:
@@ -421,6 +421,7 @@ def approve_intent(mode: TradingMode, intent_id: str, body: ApprovalRequest, req
             live_ack=body.live_ack,
             totp_code=body.totp_code,
             session_id=session_id,
+            actor=session_id[:16],
         )
     except approval.ApprovalError as exc:
         raise approval_http_error(exc) from None
@@ -437,7 +438,7 @@ def cancel_intent(mode: TradingMode, intent_id: str, request: Request):
 
 @router.get("/{mode}/audit")
 def audit_trail(mode: TradingMode, request: Request, intent_id: Optional[str] = Query(None), limit: int = Query(50, ge=1, le=200)):
-    require_local_browser(request)
+    require_trading_session(request)
     return {"audit": approval.audit_trail(intent_id=intent_id, limit=limit)}
 
 

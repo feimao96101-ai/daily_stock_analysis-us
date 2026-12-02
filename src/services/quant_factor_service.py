@@ -14,6 +14,7 @@ import logging
 import os
 import time
 from bisect import bisect_left
+from threading import Lock
 from typing import Any, Dict, List, Optional
 
 import numpy as np
@@ -63,41 +64,43 @@ class Alpha158QuantService:
         self._snapshot_scores: Optional[List[float]] = None
         self._composite_scores: Optional[List[float]] = None
         self._loaded = False
-        self._cache: Dict[str, Dict[str, Any]] = {}
+        self._model_lock = Lock()
+        self._cache: Dict[tuple[str, int], Dict[str, Any]] = {}
         self._cache_ttl = 6 * 3600.0
 
     # ------------------------------------------------------------------ model
     def _load_model(self) -> bool:
-        if self._loaded:
-            return self._booster is not None
-        self._loaded = True
-        model_path = os.path.join(self.model_dir, MODEL_FILE)
-        meta_path = os.path.join(self.model_dir, META_FILE)
-        if not os.path.exists(model_path):
-            logger.warning(
-                "Alpha158 模型未训练：缺少 %s，运行 scripts/train_alpha158.py --snapshot", model_path
-            )
-            return False
-        try:
-            import lightgbm as lgb
+        with self._model_lock:
+            if self._loaded:
+                return self._booster is not None
+            self._loaded = True
+            model_path = os.path.join(self.model_dir, MODEL_FILE)
+            meta_path = os.path.join(self.model_dir, META_FILE)
+            if not os.path.exists(model_path):
+                logger.warning(
+                    "Alpha158 模型未训练：缺少 %s，运行 scripts/train_alpha158.py --snapshot", model_path
+                )
+                return False
+            try:
+                import lightgbm as lgb
 
-            self._booster = lgb.Booster(model_file=model_path)
-            with open(meta_path, "r", encoding="utf-8") as fh:
-                self._meta = json.load(fh)
-            norm = self._meta.get("normalization", {})
-            self._median = np.asarray(norm.get("median", []), dtype=np.float64)
-            self._scale = np.asarray(norm.get("scale", []), dtype=np.float64)
-            snap_path = os.path.join(self.model_dir, SNAPSHOT_FILE)
-            if os.path.exists(snap_path):
-                with open(snap_path, "r", encoding="utf-8") as fh:
-                    self._snapshot = json.load(fh)
-                self._snapshot_scores = sorted(self._snapshot.get("scores", []))
-                self._composite_scores = sorted(self._snapshot.get("composite_scores", []))
-            return True
-        except Exception as exc:  # 保护前端：模型问题不应拖垮报告页
-            logger.error("加载 Alpha158 模型失败: %s", exc, exc_info=True)
-            self._booster = None
-            return False
+                self._booster = lgb.Booster(model_file=model_path)
+                with open(meta_path, "r", encoding="utf-8") as fh:
+                    self._meta = json.load(fh)
+                norm = self._meta.get("normalization", {})
+                self._median = np.asarray(norm.get("median", []), dtype=np.float64)
+                self._scale = np.asarray(norm.get("scale", []), dtype=np.float64)
+                snap_path = os.path.join(self.model_dir, SNAPSHOT_FILE)
+                if os.path.exists(snap_path):
+                    with open(snap_path, "r", encoding="utf-8") as fh:
+                        self._snapshot = json.load(fh)
+                    self._snapshot_scores = sorted(self._snapshot.get("scores", []))
+                    self._composite_scores = sorted(self._snapshot.get("composite_scores", []))
+                return True
+            except Exception as exc:  # 保护前端：模型问题不应拖垮报告页
+                logger.error("加载 Alpha158 模型失败: %s", exc, exc_info=True)
+                self._booster = None
+                return False
 
     def _normalize(self, feats: np.ndarray) -> np.ndarray:
         if self._median is None or len(self._median) != len(FEATURE_NAMES):
@@ -136,7 +139,8 @@ class Alpha158QuantService:
 
         items: List[Dict[str, Any]] = []
         for code in codes:
-            cached = self._cache.get(code)
+            cache_key = (code, days)
+            cached = self._cache.get(cache_key)
             if cached and time.time() - cached["_ts"] < self._cache_ttl:
                 items.append(cached)
                 continue
@@ -149,7 +153,6 @@ class Alpha158QuantService:
                     "bars": 0,
                     "_ts": time.time(),
                 }
-                self._cache[code] = item
                 items.append(item)
                 continue
 
@@ -167,7 +170,6 @@ class Alpha158QuantService:
                     "bars": 0 if df is None else int(len(df)),
                     "_ts": time.time(),
                 }
-                self._cache[code] = item
                 items.append(item)
                 continue
 
@@ -226,7 +228,7 @@ class Alpha158QuantService:
                 ],
                 "_ts": time.time(),
             }
-            self._cache[code] = item
+            self._cache[cache_key] = item
             items.append(item)
 
         return {
@@ -274,10 +276,13 @@ class Alpha158QuantService:
 
 
 _service: Optional[Alpha158QuantService] = None
+_service_lock = Lock()
 
 
 def get_quant_service() -> Alpha158QuantService:
     global _service
     if _service is None:
-        _service = Alpha158QuantService()
+        with _service_lock:
+            if _service is None:
+                _service = Alpha158QuantService()
     return _service

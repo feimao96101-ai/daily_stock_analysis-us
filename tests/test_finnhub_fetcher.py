@@ -86,6 +86,8 @@ class TestFinnhubFetcherFetchRaw(unittest.TestCase):
         df = self.fetcher._fetch_raw_data('AAPL', '2024-06-10', '2024-06-11')
         self.assertFalse(df.empty)
         self.assertIn('c', df.columns)
+        self.assertNotIn('token', mock_get.call_args.kwargs['params'])
+        self.assertEqual(mock_get.call_args.kwargs['headers']['X-Finnhub-Token'], 'test_key')
 
     @patch('data_provider.finnhub_fetcher.requests.get')
     def test_fetch_raw_empty_response(self, mock_get):
@@ -130,6 +132,8 @@ class TestFinnhubFetcherRealtimeQuote(unittest.TestCase):
         self.assertEqual(quote.code, 'AAPL')
         self.assertAlmostEqual(quote.price, 150.0)
         self.assertAlmostEqual(quote.change_pct, 1.35)
+        self.assertEqual(quote.source.value, 'finnhub')
+        self.assertEqual(quote.provider_timestamp, '2024-06-12T06:13:20+00:00')
 
     def test_realtime_quote_non_us_stock(self):
         quote = self.fetcher.get_realtime_quote('600519')

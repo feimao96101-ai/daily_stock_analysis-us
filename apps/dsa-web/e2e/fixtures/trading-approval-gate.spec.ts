@@ -12,7 +12,7 @@ const intent = {
 function mockApis(page: import('@playwright/test').Page, approvalTtlSeconds: number) {
   const orderRequests: string[] = [];
   page.on('request', (request) => {
-    if (request.method() === 'POST' && request.url().includes('/manual-trading/paper/orders')) {
+    if (request.method() === 'POST' && /\/manual-trading\/(paper|live)\/orders$/.test(request.url())) {
       orderRequests.push(request.url());
     }
   });
@@ -22,6 +22,8 @@ function mockApis(page: import('@playwright/test').Page, approvalTtlSeconds: num
     if (!path.startsWith('/api/')) return route.continue();
 
     if (path.includes('/manual-trading/')) {
+      const mode = path.includes('/manual-trading/live/') ? 'live' : 'paper';
+      const modeIntent = { ...intent, mode };
       const method = route.request().method();
       if (method === 'GET') {
         if (path.endsWith('/status')) return route.fulfill({ json: { configured: true, source: 'env' } });
@@ -29,7 +31,7 @@ function mockApis(page: import('@playwright/test').Page, approvalTtlSeconds: num
         if (path.endsWith('/account')) return route.fulfill({ json: { account: { equity: '100000', buying_power: '100000', cash_balance: '100000' } } });
         if (path.endsWith('/positions')) return route.fulfill({ json: { positions: [] } });
         if (path.endsWith('/audit')) return route.fulfill({ json: { audit: [] } });
-        return route.fulfill({ json: { intent } });
+        return route.fulfill({ json: { intent: modeIntent } });
       }
       if (path.endsWith('/approve')) {
         return route.fulfill({
@@ -41,14 +43,14 @@ function mockApis(page: import('@playwright/test').Page, approvalTtlSeconds: num
           },
         });
       }
-      if (path.endsWith('/cancel')) return route.fulfill({ json: { intent: { ...intent, status: 'cancelled' } } });
-      if (path.endsWith('/intents')) return route.fulfill({ json: { intent } });
+      if (path.endsWith('/cancel')) return route.fulfill({ json: { intent: { ...modeIntent, status: 'cancelled' } } });
+      if (path.endsWith('/intents')) return route.fulfill({ json: { intent: modeIntent } });
       if (path.endsWith('/orders')) {
         return route.fulfill({
           json: {
             order: { id: 'order-e2e', symbol: 'AAPL', side: 'buy', qty: '3', status: 'accepted',
               limit_price: '152.00', filled_qty: '0', filled_avg_price: null },
-            intent: { ...intent, status: 'submitted' },
+            intent: { ...modeIntent, status: 'submitted' },
           },
         });
       }
@@ -64,10 +66,11 @@ function mockApis(page: import('@playwright/test').Page, approvalTtlSeconds: num
   return orderRequests;
 }
 
-async function openTradingWorkspace(page: import('@playwright/test').Page) {
+async function openTradingWorkspace(page: import('@playwright/test').Page, account = '模拟盘') {
   await page.goto('/portfolio');
-  await page.getByRole('button', { name: '模拟／实盘交易' }).click();
-  await expect(page.getByRole('heading', { name: 'Alpaca 限价交易 · 模拟盘' })).toBeVisible();
+  await page.getByRole('button', { name: `Alpaca ${account}` }).click();
+  await page.getByText('高级：撤单、改价、按 AI 信号下单', { exact: true }).click();
+  await expect(page.getByRole('heading', { name: `Alpaca 股票交易 · ${account}` })).toBeVisible();
 }
 
 async function fillForm(page: import('@playwright/test').Page, quantity: string, price: string) {
@@ -114,10 +117,8 @@ test('cancelling the intent never reaches the broker order endpoint', async ({ p
 });
 
 test('live mode requires an extra typed confirmation before approval is possible', async ({ page }) => {
-  mockApis(page, 120);
-  await openTradingWorkspace(page);
-  await page.check('input[role="switch"]');
-  await expect(page.getByRole('heading', { name: 'Alpaca 限价交易 · 实盘' })).toBeVisible();
+  const orderRequests = mockApis(page, 120);
+  await openTradingWorkspace(page, '实盘');
   await expect(page.getByText('实盘模式：提交后的订单会动用真实资金。')).toBeVisible();
 
   await fillForm(page, '1', '150.00');
@@ -131,6 +132,7 @@ test('live mode requires an extra typed confirmation before approval is possible
   await expect(approveButton).toBeEnabled();
   await approveButton.click();
   await expect(page.getByText(/已批准 · 令牌剩余/)).toBeVisible();
+  expect(orderRequests).toEqual([]);
 });
 
 test('an expired approval token blocks submission and asks for a new approval', async ({ page }) => {

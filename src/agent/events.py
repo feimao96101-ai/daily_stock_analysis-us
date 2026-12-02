@@ -272,7 +272,7 @@ class EventMonitor:
         """Check price alert against realtime quote."""
         try:
             quote = await self._get_realtime_quote(rule.stock_code)
-            if quote is None:
+            if quote is None or getattr(quote, "is_stale", None) is True:
                 return None
 
             current_price = float(getattr(quote, "price", 0) or 0)
@@ -300,7 +300,7 @@ class EventMonitor:
         """Check price-change percentage alert against realtime quote."""
         try:
             quote = await self._get_realtime_quote(rule.stock_code)
-            if quote is None:
+            if quote is None or getattr(quote, "is_stale", None) is True:
                 return None
 
             current_change_pct = _read_quote_float(

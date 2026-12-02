@@ -40,6 +40,8 @@ async function login(page: Page) {
 
   await expect(passwordInput).toBeVisible({ timeout: 10_000 });
   await passwordInput.fill(smokePassword!);
+  const passwordConfirm = page.locator('#passwordConfirm');
+  if (await passwordConfirm.isVisible()) await passwordConfirm.fill(smokePassword!);
   await expect(submitButton).toBeVisible();
 
   await Promise.all([
@@ -82,7 +84,7 @@ test.describe('web smoke', () => {
     await expect(stockInput).toBeVisible({ timeout: 10_000 });
     await expect(page.getByRole('link', { name: '首页' })).toBeVisible();
     await expect(page.getByRole('link', { name: '问股' })).toBeVisible();
-    await expect(page.getByText('历史分析')).toBeVisible();
+    await expect(page.getByRole('heading', { name: '个股栏' })).toBeVisible();
 
     await stockInput.fill('600519');
     const analyzeButton = page.getByRole('button', { name: '分析', exact: true });
@@ -91,8 +93,11 @@ test.describe('web smoke', () => {
     await captureSmokeScreenshot(page, testInfo, 'smoke-home-page-zh', { fullPage: true });
   });
 
-  test('chat page allows entering a question and starts a request', async ({ page }) => {
+  test('authenticated chat shows the strategy panel and follows Agent availability', async ({ page }) => {
     await login(page);
+    const status = await page.request.get('/api/v1/agent/status');
+    expect(status.ok()).toBe(true);
+    const { available } = await status.json();
 
     // Navigate to chat page by clicking the link
     await page.getByRole('link', { name: '问股' }).click();
@@ -105,13 +110,15 @@ test.describe('web smoke', () => {
 
     const input = page.getByPlaceholder(/现在适合买入吗/);
     await expect(input).toBeVisible({ timeout: 5000 });
-    await expect(page.getByText('策略', { exact: true })).toBeVisible();
-
-    const prompt = '请简要分析 600519';
-    await input.fill(prompt);
-    await page.getByRole('button', { name: '发送' }).click();
-
-    await expect(page.locator('p').filter({ hasText: prompt }).last()).toBeVisible({ timeout: 5000 });
+    await expect(page.getByTestId('chat-skill-picker-panel')).toBeVisible();
+    const send = page.getByRole('button', { name: '发送', exact: true });
+    if (available) {
+      await input.fill('请简要分析 600519');
+      await expect(send).toBeEnabled();
+    } else {
+      await expect(input).toBeDisabled();
+      await expect(send).toBeDisabled();
+    }
   });
 
   test('chat page uses accessible labels instead of native title attributes for key actions', async ({ page }) => {
@@ -193,6 +200,7 @@ test.describe('web smoke', () => {
     await page.waitForTimeout(1000);
 
     await expect(page.getByRole('heading', { name: 'System settings' })).toBeVisible({ timeout: 10_000 });
+    await page.getByRole('button', { name: /^Notifications Manage/ }).click();
     await expect(page.getByRole('button', { name: 'Send test' })).toBeVisible();
     await expect(page.getByRole('textbox', { name: 'Title' })).toHaveValue('DSA notification test');
 

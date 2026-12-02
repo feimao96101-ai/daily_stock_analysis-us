@@ -46,6 +46,9 @@ def _quote(code: str = "AAPL") -> dict:
         "change": 1.0,
         "change_percent": 0.5,
         "update_time": "2026-08-29T10:00:00+08:00",
+        "provider_timestamp": "2026-08-29T01:59:00+00:00",
+        "source": "finnhub",
+        "is_stale": False,
     }
 
 
@@ -726,3 +729,14 @@ def test_profile_research_preserves_persisted_evidence_times() -> None:
     assert evidence["as_of"] == "2026-08-28T16:00:00-04:00"
     assert evidence["metadata"]["fetched_at"] == "2026-08-29T10:00:00+08:00"
     assert evidence["freshness"] == "unknown"
+
+
+
+def test_stock_profile_discloses_stale_and_undated_quotes() -> None:
+    service, dependencies = _service()
+    for is_stale, limitation in ((True, "quote_stale"), (None, "quote_freshness_unknown")):
+        dependencies["stock_service"].get_realtime_quote.return_value = {**_quote(), "is_stale": is_stale}
+        quote = service.get_profile("AAPL")["quote"]
+        assert quote["status"] == "partial"
+        assert quote["limitations"] == [limitation]
+        assert quote["data"]["source"] == "finnhub"

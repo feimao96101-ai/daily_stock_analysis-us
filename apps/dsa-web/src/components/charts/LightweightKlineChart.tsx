@@ -78,7 +78,7 @@ export const LightweightKlineChart: React.FC<LightweightKlineChartProps> = ({
 
   useEffect(() => {
     const next = (ticker || '').trim().toUpperCase();
-    if (next && next !== activeTicker) {
+    if (next) {
       setActiveTicker(next);
       setDraftTicker(next);
     }

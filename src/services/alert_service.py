@@ -335,6 +335,17 @@ class AlertService:
                 data_source="realtime_quote",
             )
 
+        if getattr(quote, "is_stale", None) is True:
+            return self._not_triggered(
+                rule,
+                None,
+                "Realtime quote is stale",
+                record_status="degraded",
+                threshold=threshold,
+                data_source="realtime_quote",
+                data_timestamp=self._extract_quote_datetime(quote),
+            )
+
         try:
             current_price = float(getattr(quote, "price", 0) or 0)
         except (TypeError, ValueError) as exc:
@@ -397,6 +408,17 @@ class AlertService:
                 record_status="skipped",
                 threshold=threshold,
                 data_source="realtime_quote",
+            )
+
+        if getattr(quote, "is_stale", None) is True:
+            return self._not_triggered(
+                rule,
+                None,
+                "Realtime quote is stale",
+                record_status="degraded",
+                threshold=threshold,
+                data_source="realtime_quote",
+                data_timestamp=self._extract_quote_datetime(quote),
             )
 
         current_change_pct = _read_quote_float(

@@ -106,8 +106,11 @@ python scripts/check_english_logs.py
 cd apps/dsa-web
 npm ci
 npm run lint
+npm test
 npm run build
 ```
+
+Browser regression tests use mocked APIs by default. Install Chromium with `npx playwright install chromium` and run `npx playwright test --config playwright.fixture.config.ts --workers=2`. For authenticated smoke tests, use a dedicated database and temporary admin password. Point `DSA_WEB_SMOKE_BASE_URL`, `DSA_WEB_SMOKE_BACKEND_URL`, and `DSA_WEB_SMOKE_PASSWORD` at that instance. The test that submits an order to Alpaca paper also requires an explicit `DSA_WEB_SMOKE_ALPACA_PAPER=1` opt-in.
 
 ### Documentation Sync Rule
 

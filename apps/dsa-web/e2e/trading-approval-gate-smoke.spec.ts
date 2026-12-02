@@ -38,6 +38,7 @@ test('the live backend only places orders after a human approval', async ({ page
     }
   });
 
+  test.skip(!process.env.DSA_WEB_SMOKE_PASSWORD, 'Requires a dedicated authenticated smoke backend.');
   await loginIfRequired(page);
   const status = await apiJson(page, '/api/v1/manual-trading/paper/status');
   test.skip(!status.configured, 'Alpaca paper credentials are not configured on this backend.');
@@ -45,9 +46,10 @@ test('the live backend only places orders after a human approval', async ({ page
   await page.goto('/portfolio');
   await page.evaluate(() => sessionStorage.removeItem('dsa.manualTrading.intent'));
   await page.reload();
-  await page.getByRole('button', { name: '模拟／实盘交易' }).click();
-  await expect(page.getByRole('heading', { name: 'Alpaca 限价交易 · 模拟盘' })).toBeVisible();
-  await expect(page.getByText('每一步都需要人工确认，系统不会自动下单。')).toBeVisible();
+  await page.getByRole('button', { name: 'Alpaca 模拟盘' }).click();
+  await page.getByText('高级：撤单、改价、按 AI 信号下单', { exact: true }).click();
+  await expect(page.getByRole('heading', { name: 'Alpaca 股票交易 · 模拟盘' })).toBeVisible();
+  await expect(page.getByText(/每一步都需要人工确认，系统不会自动下单/)).toBeVisible();
 
   // An intent created through the panel stays a draft until a human approves it.
   await page.fill('input[placeholder="AAPL"]', SYMBOL);

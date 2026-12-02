@@ -495,7 +495,12 @@ def get_stock_quote(stock_code: str) -> StockQuote:
             prev_close=result.get("prev_close"),
             volume=result.get("volume"),
             amount=result.get("amount"),
-            update_time=result.get("update_time")
+            update_time=result.get("update_time"),
+            source=result.get("source"),
+            provider_timestamp=result.get("provider_timestamp"),
+            quote_date=result.get("quote_date"),
+            fetched_at=result.get("fetched_at"),
+            is_stale=result.get("is_stale"),
         )
         
     except HTTPException:

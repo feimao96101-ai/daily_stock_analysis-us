@@ -34,7 +34,12 @@ class StockQuote(BaseModel):
     prev_close: Optional[float] = Field(None, description="昨收价")
     volume: Optional[float] = Field(None, description="成交量（股）")
     amount: Optional[float] = Field(None, description="成交额（元）")
-    update_time: Optional[str] = Field(None, description="更新时间")
+    update_time: Optional[str] = Field(None, description="本系统生成响应的时间")
+    source: Optional[str] = Field(None, description="行情来源")
+    provider_timestamp: Optional[str] = Field(None, description="数据源的行情时间")
+    quote_date: Optional[str] = Field(None, description="数据源提供的交易日期")
+    fetched_at: Optional[str] = Field(None, description="系统获取行情的时间")
+    is_stale: Optional[bool] = Field(None, description="行情是否超出时效阈值，未知时为空")
     
     model_config = ConfigDict(json_schema_extra={
         "example": {

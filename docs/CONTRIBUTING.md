@@ -103,8 +103,11 @@ python scripts/check_english_logs.py
 cd apps/dsa-web
 npm ci
 npm run lint
+npm test
 npm run build
 ```
+
+浏览器回归默认使用模拟 API。通过 `npx playwright install chromium` 安装浏览器后，可运行 `npx playwright test --config playwright.fixture.config.ts --workers=2`。登录冒烟测试应使用独立数据库和临时管理员密码，通过 `DSA_WEB_SMOKE_BASE_URL`、`DSA_WEB_SMOKE_BACKEND_URL` 和 `DSA_WEB_SMOKE_PASSWORD` 指向测试实例。会向 Alpaca 模拟账户提交订单的用例还要求设置 `DSA_WEB_SMOKE_ALPACA_PAPER=1`，默认跳过。
 
 ## 📋 产品演进原则与优先贡献方向
 

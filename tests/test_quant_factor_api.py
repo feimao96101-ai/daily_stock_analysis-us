@@ -5,6 +5,12 @@ the tests stay fast and never need the trained model files on disk.
 """
 from __future__ import annotations
 
+from concurrent.futures import ThreadPoolExecutor, TimeoutError
+from threading import Event
+from types import SimpleNamespace
+import sys
+
+import pandas as pd
 import pytest
 from fastapi.testclient import TestClient
 
@@ -169,3 +175,62 @@ def test_quant_factors_rejects_non_us_codes(client: TestClient) -> None:
     assert item["available"] is False
     assert item["reason"] == "unsupported_market"
     assert "Alpha158" in (item["hint"] or "")
+
+
+
+def test_alpha158_cold_concurrent_requests_wait_for_metadata(tmp_path, monkeypatch) -> None:
+    model_started = Event()
+    release_model = Event()
+    contender_started = Event()
+
+    def load_booster(**kwargs):
+        model_started.set()
+        assert release_model.wait(timeout=5)
+        return object()
+
+    monkeypatch.setitem(sys.modules, "lightgbm", SimpleNamespace(Booster=load_booster))
+    (tmp_path / "alpha158_lgbm.txt").touch()
+    (tmp_path / "alpha158_model_meta.json").write_text('{"model": "test-model"}', encoding="utf-8")
+    service = Alpha158QuantService(str(tmp_path))
+
+    def read_panel():
+        contender_started.set()
+        return service.get_panel(["600519"])
+
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        first = pool.submit(service._load_model)
+        try:
+            assert model_started.wait(timeout=5)
+            second = pool.submit(read_panel)
+            assert contender_started.wait(timeout=5)
+            with pytest.raises(TimeoutError):
+                second.result(timeout=0.1)
+        finally:
+            release_model.set()
+        assert first.result(timeout=5) is True
+        assert second.result(timeout=5)["model"] == "test-model"
+
+
+def test_alpha158_retries_missing_bars_and_caches_by_requested_window(monkeypatch) -> None:
+    from src.services import quant_factor_service
+
+    service = Alpha158QuantService()
+    monkeypatch.setattr(service, "_load_model", lambda: True)
+    service._booster = SimpleNamespace(predict=lambda _features: [0.01])
+    features = pd.DataFrame([[0.0] * len(quant_factor_service.FEATURE_NAMES)])
+    monkeypatch.setattr(quant_factor_service, "compute_alpha158", lambda _bars: features)
+    calls = []
+
+    def fetch_bars(code, days):
+        calls.append((code, days))
+        if len(calls) == 1:
+            raise RuntimeError("temporary data outage")
+        dates = pd.date_range("2026-01-01", periods=days)
+        return pd.DataFrame({"date": dates}), "fixture"
+
+    monkeypatch.setattr(service, "fetch_bars", fetch_bars)
+    assert service.get_panel(["AAPL"], days=61)["items"][0]["reason"] == "insufficient_history"
+    assert service.get_panel(["AAPL"], days=61)["items"][0]["bars"] == 61
+    assert service.get_panel(["AAPL"], days=90)["items"][0]["bars"] == 90
+    assert service.get_panel(["AAPL"], days=61)["items"][0]["bars"] == 61
+    assert calls == [("AAPL", 61), ("AAPL", 61), ("AAPL", 90)]

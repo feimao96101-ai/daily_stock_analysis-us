@@ -54,12 +54,11 @@ class FinnhubFetcher(BaseFetcher):
             'resolution': 'D',
             'from': start_ts,
             'to': end_ts,
-            'token': self._api_key,
         }
 
         try:
             self.random_sleep(0.3, 0.8)
-            resp = requests.get(url, params=params, timeout=15)
+            resp = requests.get(url, params=params, headers={"X-Finnhub-Token": self._api_key}, timeout=15)
             resp.raise_for_status()
             data = resp.json()
         except Exception as e:
@@ -105,7 +104,8 @@ class FinnhubFetcher(BaseFetcher):
             self.random_sleep(0.3, 0.8)
             resp = requests.get(
                 f"{_FINNHUB_BASE_URL}/quote",
-                params={'symbol': symbol, 'token': self._api_key},
+                params={'symbol': symbol},
+                headers={'X-Finnhub-Token': self._api_key},
                 timeout=15,
             )
             resp.raise_for_status()
@@ -129,9 +129,13 @@ class FinnhubFetcher(BaseFetcher):
         if high and low and prev_close and prev_close > 0:
             amplitude = round((high - low) / prev_close * 100, 2)
 
+        timestamp = data.get('t')
+        provider_time = pd.to_datetime(timestamp, unit='s', utc=True, errors='coerce')
+        provider_timestamp = provider_time.isoformat() if pd.notna(provider_time) and provider_time.timestamp() > 0 else None
         return UnifiedRealtimeQuote(
             code=symbol,
-            source=RealtimeSource.FALLBACK,
+            source=RealtimeSource.FINNHUB,
+            provider_timestamp=provider_timestamp,
             price=price,
             change_pct=round(change_pct, 2) if change_pct is not None else None,
             change_amount=round(change_amount, 4) if change_amount is not None else None,
@@ -154,7 +158,8 @@ class FinnhubFetcher(BaseFetcher):
         try:
             resp = requests.get(
                 f"{_FINNHUB_BASE_URL}/search",
-                params={'q': symbol, 'token': self._api_key},
+                params={'q': symbol},
+                headers={'X-Finnhub-Token': self._api_key},
                 timeout=10,
             )
             resp.raise_for_status()

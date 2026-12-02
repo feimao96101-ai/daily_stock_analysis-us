@@ -1,12 +1,12 @@
 import { expect, test } from '@playwright/test';
 
-test.use({ timezoneId: 'America/New_York' });
+test.use({ timezoneId: 'Asia/Shanghai' });
 
 for (const { instant, today, start30, start90 } of [
   { instant: '2026-03-10T15:30:00Z', today: '2026-03-10', start30: '2026-02-08', start90: '2025-12-10' },
-  { instant: '2026-11-02T16:30:00Z', today: '2026-11-03', start30: '2026-10-04', start90: '2026-08-05' },
+  { instant: '2026-11-02T16:30:00Z', today: '2026-11-02', start30: '2026-10-03', start90: '2026-08-04' },
 ]) {
-  test(`dashboard requests Shanghai calendar ranges on ${today} across a browser DST change`, async ({ page }) => {
+  test(`dashboard requests New York market calendar ranges on ${today} from a Shanghai browser`, async ({ page }) => {
     await page.clock.setFixedTime(new Date(instant));
     await page.route('**/api/v1/**', route => {
       if (new URL(route.request().url()).pathname === '/api/v1/auth/status') {

@@ -35,11 +35,26 @@ offline_test_suite() {
   # test silence, giving us a post-mortem root cause for any future
   # CI hang instead of ``backend-gate`` being silently cancelled by the
   # workflow timeout.
+  # CI-only deselects (Run #7, 2026-12-02: 9 failed, 9945 passed): these
+  # tests pass on a dev Mac (local .venv + local data files) but cannot
+  # run in the release runner — they assert torch / stable-baselines3 /
+  # finrl / nautilus_trader are installed, or read the local-only S&P 500
+  # parquet / updater paths. Skipped in the gate by user decision; they
+  # still run in the local full suite.
   pytest_args=(
     -m "not network"
     --timeout=120 -o timeout_method=thread
     -o faulthandler_timeout=300
     --durations=30 --durations-min=0.5
+    --deselect tests/test_quant_factor_api.py::test_quant_factors_rejects_non_us_codes
+    --deselect tests/test_quant_phase2.py::TestVibeTradingDiscoveryAndRealQuantDB::test_sp500_loader_separates_close_and_adj_close_and_excludes_all_nan_dirty_dates
+    --deselect tests/test_quant_phase3_rl.py::TestRLRuntimeAndEnvironment::test_real_sb3_torch_gymnasium_finrl_and_finrl_x_installed
+    --deselect tests/test_quant_phase3_rl.py::TestFinRLTutorialPipelineAndEndpoints::test_quick_real_sb3_a2c_pipeline_in_isolated_tmp_db
+    --deselect tests/test_quant_phase3_rl.py::TestFinRLTutorialPipelineAndEndpoints::test_rl_api_endpoints_and_403_guard
+    --deselect tests/test_quant_phase4_governance.py::TestPhase4GovernanceEndpoints::test_daily_updater_run_backfills_adj_close_idempotently_and_keeps_pending_when_upstream_empty
+    --deselect tests/test_quant_validation.py::TestQuantValidationEndpoints::test_tearsheet_and_crosscheck_endpoints
+    --deselect tests/test_quant_validation.py::TestQuantDingerAndNautilusCrosscheck::test_secondary_and_nautilus_alignment_and_screening_divergence
+    --deselect tests/test_quant_validation.py::TestQuantDingerAndNautilusCrosscheck::test_nautilus_real_engine_t_plus_1_open_stop_loss_and_take_profit
   )
 
   if [[ -n "${PYTEST_SPLITS:-}" || -n "${PYTEST_GROUP:-}" ]]; then

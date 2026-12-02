@@ -1,5 +1,6 @@
 import React, { useState } from 'react';
 import apiClient from '../../api/index';
+import { toCamelCase } from '../../api/utils';
 import { Card } from '../common';
 
 interface AnalystItem {
@@ -82,12 +83,12 @@ export const ReportDebatePanel: React.FC<ReportDebatePanelProps> = ({
     setLoading(true);
     setError(null);
     try {
-      const resp = await apiClient.post<DebatePayload>('/api/v1/quant/debate/run', {
+      const resp = await apiClient.post('/api/v1/quant/debate/run', {
         ticker: stockCode,
         sentiment_score: typeof sentimentScore === 'number' ? sentimentScore : null,
         action_label: actionLabel || null,
       });
-      setData(resp.data);
+      setData(toCamelCase<DebatePayload>(resp.data));
     } catch (err: unknown) {
       const msg = err instanceof Error ? err.message : '多智能体辩论请求失败';
       setError(msg);

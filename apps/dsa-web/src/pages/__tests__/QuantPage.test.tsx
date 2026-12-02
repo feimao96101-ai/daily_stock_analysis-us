@@ -19,18 +19,19 @@ describe('QuantPage (Phase 5 UI)', () => {
   beforeEach(() => {
     vi.clearAllMocks();
     mockGet.mockImplementation((url: string) => {
+      // 使用与 FastAPI 后端完全一致的真实 snake_case JSON，确保 toCamelCase 转换被真实测试
       if (url === '/api/v1/quant/registry/summary') {
         return Promise.resolve({
           data: {
-            dbPath: '/tmp/quant.db',
-            totalFactors: 445,
-            screeningEligibleCount: 4,
-            profileOnlyCount: 158,
-            alpha158Policy: 'Alpha158 强制仅画像，不进选股。',
-            byStatus: { passed: 7, failed: 400 },
-            bySource: [
-              { source: 'vibe_qlib158', total: 154, icPassed: 3, icFailed: 151, missingColumns: 0, errors: 0, screeningEligible: 3 },
-              { source: 'dsa_alpha158', total: 158, icPassed: 3, icFailed: 155, missingColumns: 0, errors: 0, screeningEligible: 0 },
+            db_path: '/tmp/quant.db',
+            total_factors: 445,
+            screening_eligible_count: 4,
+            profile_only_count: 158,
+            alpha158_policy: 'Alpha158 强制仅画像，不进选股。',
+            by_status: { passed: 7, failed: 400 },
+            by_source: [
+              { source: 'vibe_qlib158', total: 154, ic_passed: 3, ic_failed: 151, missing_columns: 0, errors: 0, screening_eligible: 3 },
+              { source: 'dsa_alpha158', total: 158, ic_passed: 3, ic_failed: 155, missing_columns: 0, errors: 0, screening_eligible: 0 },
             ],
           },
         });
@@ -38,20 +39,20 @@ describe('QuantPage (Phase 5 UI)', () => {
       if (url === '/api/v1/quant/data/manifest') {
         return Promise.resolve({
           data: {
-            dbPath: '/tmp/quant.db',
+            db_path: '/tmp/quant.db',
             tables: ['data_manifest', 'decision_ledger', 'factor_registry', 'factor_values', 'rl_models', 'validation_runs'],
             datasets: [
               {
-                datasetId: 'sp500_daily_3y',
+                dataset_id: 'sp500_daily_3y',
                 name: 'S&P 500 3年日线 OHLCV',
                 kind: 'daily_ohlcv',
                 path: 'data/us_daily/sp500_daily_3y.parquet',
-                fileSizeBytes: 15_000_000,
-                rowCount: 376258,
-                tickerCount: 503,
-                dateStart: '2023-11-27',
-                dateEnd: '2026-11-27',
-                dirtyDates: ['2026-11-30'],
+                file_size_bytes: 15_000_000,
+                row_count: 376258,
+                ticker_count: 503,
+                date_start: '2023-11-27',
+                date_end: '2026-11-27',
+                dirty_dates: ['2026-11-30'],
               },
             ],
           },
@@ -62,16 +63,16 @@ describe('QuantPage (Phase 5 UI)', () => {
           data: {
             version: '1.1.0',
             phase: 'phase_1_validation_methodology',
-            oneDayValidationDefaultView: 'position_only',
-            oneDayValidationNote: '1 日验证默认采用仅持仓口径。',
-            vectorbtPolicy: {
+            one_day_validation_default_view: 'position_only',
+            one_day_validation_note: '1 日验证默认采用仅持仓口径。',
+            vectorbt_policy: {
               engine: 'vectorbt',
               role: 'screening_only',
-              canPassValidationGateAlone: false,
+              can_pass_validation_gate_alone: false,
               note: 'VectorBT 仅初筛，不得单独放行。',
             },
-            requiredGates: [
-              { id: 'nautilus_event_driven_verification', name: 'Nautilus 风格事件驱动撮合复核', source: 'NautilusTrader', defaultThresholds: {} },
+            required_gates: [
+              { id: 'nautilus_event_driven_verification', name: 'Nautilus 风格事件驱动撮合复核', source: 'NautilusTrader', default_thresholds: {} },
             ],
           },
         });
@@ -79,17 +80,17 @@ describe('QuantPage (Phase 5 UI)', () => {
       if (url === '/api/v1/quant/rl/status') {
         return Promise.resolve({
           data: {
-            torchVersion: '2.15.0',
-            gymnasiumVersion: '1.4.0',
-            stableBaselines3Version: '2.9.2',
-            finrlInstalled: true,
-            finrlXRepoPresent: true,
-            supportedAlgorithms: ['PPO', 'A2C', 'DDPG', 'TD3'],
-            registeredModelsCount: 1,
-            executionPolicy: {
-              autoTradingEnabled: false,
-              paperDryRunOnly: true,
-              liveOrdersBlocked: true,
+            torch_version: '2.15.0',
+            gymnasium_version: '1.4.0',
+            stable_baselines3_version: '2.9.2',
+            finrl_installed: true,
+            finrl_x_repo_present: true,
+            supported_algorithms: ['PPO', 'A2C', 'DDPG', 'TD3'],
+            registered_models_count: 1,
+            execution_policy: {
+              auto_trading_enabled: false,
+              paper_dry_run_only: true,
+              live_orders_blocked: true,
               note: '严禁自动交易，仅限 Alpaca Paper Dry-Run。',
             },
           },
@@ -101,14 +102,14 @@ describe('QuantPage (Phase 5 UI)', () => {
             total: 1,
             models: [
               {
-                modelId: 'finrl_sb3_ppo_5stocks_seed42',
+                model_id: 'finrl_sb3_ppo_5stocks_seed42',
                 framework: 'finrl_sb3_and_finrl_x',
                 algorithm: 'PPO',
                 universe: 'AAPL,MSFT,NVDA,AMZN,META',
                 status: 'paper_dry_run',
-                trainStart: '2023-11-27',
-                trainEnd: '2026-01-02',
-                evalMetrics: { oosTotalReturn: 0.0594, oosSharpeAnn: 0.406 },
+                train_start: '2023-11-27',
+                train_end: '2026-01-02',
+                eval_metrics: { oos_total_return: 0.0594, oos_sharpe_ann: 0.406 },
               },
             ],
           },
@@ -118,23 +119,23 @@ describe('QuantPage (Phase 5 UI)', () => {
         return Promise.resolve({
           data: {
             total: 1,
-            chainVerification: {
+            chain_verification: {
               valid: true,
-              checkedCount: 1,
-              brokenSeqId: null,
+              checked_count: 1,
+              broken_seq_id: null,
               reason: '哈希链完整',
-              headHash: 'a49a6184248080fa8bd559fe85f009c8',
+              head_hash: 'a49a6184248080fa8bd559fe85f009c8',
             },
             items: [
               {
-                seqId: 1,
-                decisionId: 'dec_test1',
-                eventType: 'debate',
+                seq_id: 1,
+                decision_id: 'dec_test1',
+                event_type: 'debate',
                 ticker: 'AAPL',
                 action: 'BUY_CANDIDATE',
-                prevHash: 'GENESIS',
-                entryHash: 'a49a6184248080fa8bd559fe85f009c8',
-                createdAt: '2026-12-01T23:46:34Z',
+                prev_hash: 'GENESIS',
+                entry_hash: 'a49a6184248080fa8bd559fe85f009c8',
+                created_at: '2026-12-01T23:46:34Z',
               },
             ],
           },
@@ -146,8 +147,8 @@ describe('QuantPage (Phase 5 UI)', () => {
             engaged: false,
             reason: '',
             actor: '',
-            updatedAt: null,
-            statePath: '/tmp/QUANT_KILL_SWITCH.json',
+            updated_at: null,
+            state_path: '/tmp/QUANT_KILL_SWITCH.json',
           },
         });
       }
@@ -157,29 +158,29 @@ describe('QuantPage (Phase 5 UI)', () => {
             total: 2,
             items: [
               {
-                factorId: 'qlib158_std60',
+                factor_id: 'qlib158_std60',
                 name: 'Qlib158 STD60',
                 source: 'vibe_qlib158',
                 family: 'qlib158',
                 role: 'candidate_signal',
-                icStatus: 'passed',
-                screeningEligible: true,
-                rankIcMean: 0.0292,
-                rankIcNwTstat: 2.22,
-                topMinusBottomMean: 0.0056,
+                ic_status: 'passed',
+                screening_eligible: true,
+                rank_ic_mean: 0.0292,
+                rank_ic_nw_tstat: 2.22,
+                top_minus_bottom_mean: 0.0056,
                 note: '通过',
               },
               {
-                factorId: 'dsa_alpha158_std60',
+                factor_id: 'dsa_alpha158_std60',
                 name: 'DSA Alpha158 STD60',
                 source: 'dsa_alpha158',
                 family: 'alpha158',
                 role: 'profile_only',
-                icStatus: 'passed',
-                screeningEligible: false,
-                rankIcMean: 0.0278,
-                rankIcNwTstat: 2.18,
-                topMinusBottomMean: 0.005,
+                ic_status: 'passed',
+                screening_eligible: false,
+                rank_ic_mean: 0.0278,
+                rank_ic_nw_tstat: 2.18,
+                top_minus_bottom_mean: 0.005,
                 note: '仅画像',
               },
             ],

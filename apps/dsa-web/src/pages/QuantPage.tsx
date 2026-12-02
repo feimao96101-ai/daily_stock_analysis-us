@@ -1,6 +1,7 @@
 import React, { useCallback, useEffect, useState } from 'react';
 import { useSearchParams } from 'react-router-dom';
 import apiClient from '../api/index';
+import { toCamelCase } from '../api/utils';
 import { Card } from '../components/common';
 import { LightweightKlineChart } from '../components/charts/LightweightKlineChart';
 
@@ -189,23 +190,37 @@ const QuantPage: React.FC = () => {
   const [dryRunResult, setDryRunResult] = useState<Record<string, unknown> | null>(null);
   const [dryRunLoading, setDryRunLoading] = useState(false);
 
-  const loadCoreData = useCallback(async () => {
-    const [sumRes, manRes, metRes, rlsRes, rlmRes, ledRes, ksRes] = await Promise.allSettled([
-      apiClient.get<RegistrySummary>('/api/v1/quant/registry/summary'),
-      apiClient.get<ManifestResp>('/api/v1/quant/data/manifest'),
-      apiClient.get<MethodologyResp>('/api/v1/quant/validation/methodology'),
-      apiClient.get<RLStatusResp>('/api/v1/quant/rl/status'),
-      apiClient.get<RLModelsResp>('/api/v1/quant/rl/models'),
-      apiClient.get<LedgerResp>('/api/v1/quant/ledger', { params: { limit: 30 } }),
-      apiClient.get<KillSwitchResp>('/api/v1/quant/governance/kill-switch'),
-    ]);
-    if (sumRes.status === 'fulfilled') setSummary(sumRes.value.data);
-    if (manRes.status === 'fulfilled') setManifest(manRes.value.data);
-    if (metRes.status === 'fulfilled') setMethodology(metRes.value.data);
-    if (rlsRes.status === 'fulfilled') setRlStatus(rlsRes.value.data);
-    if (rlmRes.status === 'fulfilled') setRlModels(rlmRes.value.data);
-    if (ledRes.status === 'fulfilled') setLedger(ledRes.value.data);
-    if (ksRes.status === 'fulfilled') setKillSwitch(ksRes.value.data);
+  const loadCoreData = useCallback(() => {
+    // 7 个只读接口各自独立渐进渲染，且统一经 toCamelCase 转换后端 snake_case 响应，
+    // 防止任一慢请求阻塞整页或未转换字段触发 ErrorBoundary。
+    void apiClient
+      .get('/api/v1/quant/registry/summary')
+      .then((res) => setSummary(toCamelCase<RegistrySummary>(res.data)))
+      .catch(() => {});
+    void apiClient
+      .get('/api/v1/quant/data/manifest')
+      .then((res) => setManifest(toCamelCase<ManifestResp>(res.data)))
+      .catch(() => {});
+    void apiClient
+      .get('/api/v1/quant/validation/methodology')
+      .then((res) => setMethodology(toCamelCase<MethodologyResp>(res.data)))
+      .catch(() => {});
+    void apiClient
+      .get('/api/v1/quant/rl/status')
+      .then((res) => setRlStatus(toCamelCase<RLStatusResp>(res.data)))
+      .catch(() => {});
+    void apiClient
+      .get('/api/v1/quant/rl/models')
+      .then((res) => setRlModels(toCamelCase<RLModelsResp>(res.data)))
+      .catch(() => {});
+    void apiClient
+      .get('/api/v1/quant/ledger', { params: { limit: 30 } })
+      .then((res) => setLedger(toCamelCase<LedgerResp>(res.data)))
+      .catch(() => {});
+    void apiClient
+      .get('/api/v1/quant/governance/kill-switch')
+      .then((res) => setKillSwitch(toCamelCase<KillSwitchResp>(res.data)))
+      .catch(() => {});
   }, []);
 
   const loadFactors = useCallback(async () => {
@@ -214,19 +229,17 @@ const QuantPage: React.FC = () => {
       if (sourceFilter) params.source = sourceFilter;
       if (onlyEligible) params.screening_eligible = true;
       if (searchText.trim()) params.search = searchText.trim();
-      const resp = await apiClient.get<{ total: number; items: FactorRow[] }>(
-        '/api/v1/quant/registry/factors',
-        { params },
-      );
-      setFactorsTotal(resp.data.total);
-      setFactors(resp.data.items);
+      const resp = await apiClient.get('/api/v1/quant/registry/factors', { params });
+      const parsed = toCamelCase<{ total: number; items: FactorRow[] }>(resp.data);
+      setFactorsTotal(parsed?.total ?? 0);
+      setFactors(Array.isArray(parsed?.items) ? parsed.items : []);
     } catch {
       setFactors([]);
     }
   }, [sourceFilter, onlyEligible, searchText]);
 
   useEffect(() => {
-    void loadCoreData();
+    loadCoreData();
   }, [loadCoreData]);
 
   useEffect(() => {
@@ -238,15 +251,15 @@ const QuantPage: React.FC = () => {
   const handleToggleKillSwitch = async (nextEngaged: boolean) => {
     setKsSubmitting(true);
     try {
-      const resp = await apiClient.post<KillSwitchResp>('/api/v1/quant/governance/kill-switch', {
+      const resp = await apiClient.post('/api/v1/quant/governance/kill-switch', {
         engaged: nextEngaged,
         reason: ksReason.trim() || (nextEngaged ? '量化页人工触发全局熔断' : '量化页人工解除熔断'),
         actor: 'web_user',
       });
-      setKillSwitch(resp.data);
+      setKillSwitch(toCamelCase<KillSwitchResp>(resp.data));
       setKsReason('');
-      const ledResp = await apiClient.get<LedgerResp>('/api/v1/quant/ledger', { params: { limit: 30 } });
-      setLedger(ledResp.data);
+      const ledResp = await apiClient.get('/api/v1/quant/ledger', { params: { limit: 30 } });
+      setLedger(toCamelCase<LedgerResp>(ledResp.data));
     } finally {
       setKsSubmitting(false);
     }
@@ -318,10 +331,10 @@ const QuantPage: React.FC = () => {
             <Card variant="bordered" padding="md">
               <span className="label-uppercase">数据集清单</span>
               <p className="mt-2 font-mono text-2xl font-semibold text-foreground">
-                {manifest?.datasets.length ?? '--'}
+                {manifest?.datasets?.length ?? '--'}
               </p>
               <p className="mt-1 text-xs text-muted-text">
-                独立表数量：{manifest?.tables.length ?? '--'}（不碰 stock_analysis.db）
+                独立表数量：{manifest?.tables?.length ?? '--'}（不碰 stock_analysis.db）
               </p>
             </Card>
 
@@ -331,7 +344,7 @@ const QuantPage: React.FC = () => {
                 {rlStatus?.registeredModelsCount ?? '--'}
               </p>
               <p className="mt-1 text-xs text-muted-text">
-                自动交易：{rlStatus?.executionPolicy.autoTradingEnabled ? '开启' : '严禁（已锁死）'}
+                自动交易：{rlStatus?.executionPolicy?.autoTradingEnabled ? '开启' : '严禁（已锁死）'}
               </p>
             </Card>
 
@@ -346,7 +359,7 @@ const QuantPage: React.FC = () => {
               </p>
               <p className="mt-1 text-xs text-muted-text">
                 账本记录：{ledger?.total ?? '--'} · 校验：
-                {ledger?.chainVerification.valid ? '完整' : '异常'}
+                {ledger ? (ledger.chainVerification?.valid ? '完整' : '异常') : '--'}
               </p>
             </Card>
           </div>
@@ -418,7 +431,7 @@ const QuantPage: React.FC = () => {
                         {ds.dateStart ? `${ds.dateStart.slice(0, 10)} ~ ${(ds.dateEnd || '').slice(0, 10)}` : '--'}
                       </td>
                       <td className="py-2 font-mono text-warning">
-                        {ds.dirtyDates.length ? ds.dirtyDates.join(', ') : '无'}
+                        {ds.dirtyDates?.length ? ds.dirtyDates.join(', ') : '无'}
                       </td>
                     </tr>
                   ))}
@@ -528,7 +541,7 @@ const QuantPage: React.FC = () => {
               </p>
               <p>
                 <strong className="text-foreground">VectorBT 定位：</strong>
-                {methodology?.vectorbtPolicy.note || '降级为 screening_only，不得单独放行。'}
+                {methodology?.vectorbtPolicy?.note || '降级为 screening_only，不得单独放行。'}
               </p>
             </div>
             <div className="mt-4 grid grid-cols-1 gap-2.5 md:grid-cols-2">
@@ -556,7 +569,7 @@ const QuantPage: React.FC = () => {
               <div>
                 <span className="label-uppercase">FinRL + FinRL-X 运行时与安全红线</span>
                 <p className="mt-1 text-xs text-muted-text">
-                  {rlStatus?.executionPolicy.note || '仅允许 Alpaca Paper Dry-Run，严禁自动交易。'}
+                  {rlStatus?.executionPolicy?.note || '仅允许 Alpaca Paper Dry-Run，严禁自动交易。'}
                 </p>
               </div>
               <button
@@ -669,11 +682,11 @@ const QuantPage: React.FC = () => {
               <span className="label-uppercase">SHA-256 哈希链决策账本（decision_ledger）</span>
               <span
                 className={`text-xs font-mono ${
-                  ledger?.chainVerification.valid ? 'text-success' : 'text-danger'
+                  ledger?.chainVerification?.valid ? 'text-success' : 'text-danger'
                 }`}
               >
-                {ledger?.chainVerification.valid ? '链校验通过' : '链校验异常'}（已验{' '}
-                {ledger?.chainVerification.checkedCount ?? 0} 条）
+                {ledger?.chainVerification?.valid ? '链校验通过' : '链校验异常'}（已验{' '}
+                {ledger?.chainVerification?.checkedCount ?? 0} 条）
               </span>
             </div>
 
@@ -696,7 +709,9 @@ const QuantPage: React.FC = () => {
                       <td className="py-2 pr-3">{it.eventType}</td>
                       <td className="py-2 pr-3">{it.ticker || '--'}</td>
                       <td className="py-2 pr-3 text-foreground">{it.action || '--'}</td>
-                      <td className="py-2 pr-3 text-muted-text">{it.entryHash.slice(0, 20)}...</td>
+                      <td className="py-2 pr-3 text-muted-text">
+                        {it.entryHash ? `${it.entryHash.slice(0, 20)}...` : '--'}
+                      </td>
                       <td className="py-2 text-muted-text">{it.createdAt}</td>
                     </tr>
                   ))}

@@ -9,9 +9,11 @@
 [![Python 3.10+](https://img.shields.io/badge/python-3.10+-blue.svg)](https://www.python.org/downloads/)
 [![GitHub Actions](https://img.shields.io/badge/GitHub%20Actions-Ready-2088FF?logo=github-actions&logoColor=white)](https://github.com/features/actions)
 
-**AI-powered stock analysis system for A-shares / Hong Kong / US / Japanese / Korean / Taiwan stocks**
+**Daily AI stock decisions for US stocks — S&P 500 screened, 445 factors tested, every call debated by AI analysts and written to a tamper-proof ledger.**
 
 Analyze your watchlist daily -> generate a decision dashboard -> push to Telegram / Discord / Slack / Email / WeChat Work / Feishu.
+
+_Keywords: AI stock analysis · stock analysis · stocks · stock market · US stocks · S&P 500 · quant · quantitative trading · quantitative finance · factor investing · alpha research · backtesting · reinforcement learning · algorithmic trading · trading bot · trading strategy · stock screening · stock screener · technical analysis · multi-agent trading · NautilusTrader · portfolio management · market data · financial data · LLM trading · AI agent_
 
 [**About This Fork**](#-about-this-fork) · [**Product Preview**](#-product-preview) · [**Key Features**](#-key-features) · [**Quick Start**](#-quick-start) · [**Sample Output**](#-sample-output) · [**Documentation Index**](docs/INDEX_EN.md) · [**Full Guide**](docs/full-guide_EN.md)
 
@@ -72,6 +74,19 @@ English | [简体中文 (upstream)](https://github.com/ZhuLinsen/daily_stock_ana
 
 > [!TIP]
 > 🔎 **Need stock ideas?** Open-source [AlphaSift](https://github.com/ZhuLinsen/alphasift): daily picks + strategy tracking → [**Today's picks (no install)**](https://alphasift.zhulinsen.tech/?lang=en)
+
+## 🌐 Language Support
+
+| Area | Chinese | English | Notes |
+|------|---------|---------|-------|
+| README & docs | ✅ Simplified + Traditional | ✅ | [简体中文 (upstream)](https://github.com/ZhuLinsen/daily_stock_analysis#readme) · [English](docs/README_EN.md) · [繁體中文](docs/README_CHT.md) |
+| Analysis reports | ✅ (default) | ✅ | `REPORT_LANGUAGE`: `zh` (default) / `en` / `ko`; per-request `report_language` override supported |
+| Agent Chat | ✅ | ✅ | Follows `REPORT_LANGUAGE` unless a request sets its own language |
+| Web UI | ✅ | ✅ | Independent zh/en switch (saved in the browser); does not follow `REPORT_LANGUAGE` |
+| Notifications | ✅ | ✅ | Rendered in the report language |
+| News | ✅ | ✅ | News language switch added in this fork |
+
+Company names, custom strategies, and text returned by data sources stay in their original language. Strategy names and descriptions show in English when the UI is set to English (built-in strategies only).
 
 ## 🖥️ Product Preview
 

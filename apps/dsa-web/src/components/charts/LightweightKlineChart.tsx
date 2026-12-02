@@ -210,9 +210,11 @@ export const LightweightKlineChart: React.FC<LightweightKlineChartProps> = ({
       <div className="flex flex-wrap items-center justify-between gap-2">
         <div className="flex items-center gap-2">
           <span className="label-uppercase">{heading}</span>
-          <span className="rounded bg-elevated px-1.5 py-0.5 font-mono text-xs text-foreground">
-            {activeTicker}
-          </span>
+          {expanded ? (
+            <span className="rounded bg-elevated px-1.5 py-0.5 font-mono text-xs text-foreground">
+              {activeTicker}
+            </span>
+          ) : null}
         </div>
 
         <div className="flex flex-wrap items-center gap-1.5">

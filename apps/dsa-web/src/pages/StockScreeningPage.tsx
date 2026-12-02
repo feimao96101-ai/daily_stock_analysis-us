@@ -1835,7 +1835,7 @@ const StockScreeningPage: React.FC = () => {
                 </div>
                 <div className="mt-4 grid max-w-[72%] gap-1 text-[11px] text-secondary-text">
                   <span>{copy.change} <strong className="font-semibold text-foreground">{formatHotspotMetric(language, item.changePct)}%</strong></span>
-                  <span title={hasHotspotHistory(item) ? undefined : copy.hotspotHistoryNoDataHint}>{copy.trend} <strong className="font-semibold text-foreground">{formatHotspotHistoryMetric(language, item, item.trendScore)}</strong> {copy.persistenceLabel} <strong className="font-semibold text-foreground">{formatHotspotHistoryMetric(language, item, item.persistenceScore)}</strong></span>
+                  <span aria-label={hasHotspotHistory(item) ? undefined : copy.hotspotHistoryNoDataHint}>{copy.trend} <strong className="font-semibold text-foreground">{formatHotspotHistoryMetric(language, item, item.trendScore)}</strong> {copy.persistenceLabel} <strong className="font-semibold text-foreground">{formatHotspotHistoryMetric(language, item, item.persistenceScore)}</strong></span>
                   <span>{getHotspotSampleText(language, item)} {copy.leaderLabel} {getHotspotLeadersText(language, item)}</span>
                 </div>
                 <div className="absolute bottom-3 right-3 opacity-95 transition-transform group-hover:scale-105">

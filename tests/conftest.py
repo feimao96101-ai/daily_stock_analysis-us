@@ -23,14 +23,23 @@ from anyio._backends import _asyncio
 
 T = TypeVar("T")
 
+# macOS 上 LightGBM 与 PyTorch 同进程导入各自捆绑的 libomp.dylib 时会触发 OpenMP 双重初始化中止
+os.environ.setdefault("KMP_DUPLICATE_LIB_OK", "TRUE")
+
 # [美股定制] 测试默认不读仓库根目录下真实的 .env（里面是本机密钥与个人配置，
 # 会让依赖默认值的测试随本机配置变化）。需要特定 .env 的测试自行设置 ENV_FILE。
+_DEFAULT_ISOLATED_ENV_FILE: str
 if not os.environ.get("ENV_FILE"):
     _isolated_env = tempfile.NamedTemporaryFile(
         prefix="dsa-test-", suffix=".env", delete=False
     )
     _isolated_env.close()
-    os.environ["ENV_FILE"] = _isolated_env.name
+    _DEFAULT_ISOLATED_ENV_FILE = _isolated_env.name
+    os.environ["ENV_FILE"] = _DEFAULT_ISOLATED_ENV_FILE
+else:
+    _DEFAULT_ISOLATED_ENV_FILE = os.environ["ENV_FILE"]
+
+_SESSION_CLEAN_ENV: dict[str, str] = dict(os.environ)
 
 _original_call_soon_threadsafe = asyncio.BaseEventLoop.call_soon_threadsafe
 
@@ -265,21 +274,60 @@ starlette.testclient.TestClient = _ThreadlessTestClient
 import pytest
 
 
+def _reset_auth_and_config_singletons() -> None:
+    try:
+        from src.config import Config
+        Config._instance = None
+    except Exception:
+        pass
+    try:
+        import src.auth as _auth
+        _auth._auth_enabled = None
+        _auth._session_secret = None
+        _auth._password_hash_salt = None
+        _auth._password_hash_stored = None
+        _auth._rate_limit.clear()
+    except Exception:
+        pass
+
+
+def _restore_env_to(target: dict[str, str]) -> None:
+    for key in list(os.environ.keys()):
+        if key.startswith("PYTEST_"):
+            continue
+        if key not in target:
+            os.environ.pop(key, None)
+    for key, value in target.items():
+        if key.startswith("PYTEST_"):
+            continue
+        if os.environ.get(key) != value:
+            os.environ[key] = value
+    if not os.environ.get("ENV_FILE"):
+        os.environ["ENV_FILE"] = _DEFAULT_ISOLATED_ENV_FILE
+
+
+@pytest.fixture(scope="module", autouse=True)
+def _isolate_module_env_and_singletons():
+    """Restore process env, ENV_FILE, Config and auth caches around every test module
+    (wraps unittest.TestCase setUpClass/tearDownClass cleanly)."""
+    _restore_env_to(_SESSION_CLEAN_ENV)
+    _reset_auth_and_config_singletons()
+    try:
+        yield
+    finally:
+        _restore_env_to(_SESSION_CLEAN_ENV)
+        _reset_auth_and_config_singletons()
+
+
 @pytest.fixture(autouse=True)
 def _isolate_process_env_and_config_singleton():
-    """Prevent cross-test env var / Config singleton leakage (e.g. system_config -> doctor_cli)."""
+    """Prevent cross-test env var / Config / auth singleton leakage within a module."""
+    if not os.environ.get("ENV_FILE"):
+        os.environ["ENV_FILE"] = _DEFAULT_ISOLATED_ENV_FILE
+        _reset_auth_and_config_singletons()
     snapshot = dict(os.environ)
     try:
         yield
     finally:
-        for key in list(os.environ.keys()):
-            if key not in snapshot:
-                os.environ.pop(key, None)
-        for key, value in snapshot.items():
-            if os.environ.get(key) != value:
-                os.environ[key] = value
-        try:
-            from src.config import Config
-            Config._instance = None
-        except Exception:
-            pass
+        _restore_env_to(snapshot)
+        _reset_auth_and_config_singletons()

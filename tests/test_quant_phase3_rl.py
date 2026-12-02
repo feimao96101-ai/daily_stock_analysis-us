@@ -4,6 +4,9 @@
 from __future__ import annotations
 
 from pathlib import Path
+import json
+import subprocess
+import sys
 
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
@@ -110,14 +113,28 @@ class TestPreTradeRiskAndAlpacaPaperDryRun:
 
 class TestFinRLTutorialPipelineAndEndpoints:
     def test_quick_real_sb3_a2c_pipeline_in_isolated_tmp_db(self, tmp_path: Path):
-        res = run_finrl_tutorial_pipeline(
-            tickers=("AAPL", "MSFT", "NVDA"),
-            algorithm="A2C",
-            total_timesteps=400,
-            seed=7,
-            db_path=tmp_path / "quant.db",
-            artifacts_dir=tmp_path / "rl_artifacts",
+        # 在独立子进程中运行真实 PyTorch + SB3 A2C 训练，避免与同进程已加载的 LightGBM 产生 macOS 双 libomp 冲突
+        db_file = tmp_path / "quant.db"
+        art_dir = tmp_path / "rl_artifacts"
+        code = (
+            "import json; "
+            "from src.quant.rl_engine import run_finrl_tutorial_pipeline; "
+            f"res = run_finrl_tutorial_pipeline(tickers=('AAPL','MSFT','NVDA'), algorithm='A2C', "
+            f"total_timesteps=400, seed=7, db_path={str(db_file)!r}, artifacts_dir={str(art_dir)!r}); "
+            "print(json.dumps(res, ensure_ascii=False))"
         )
+        proc = subprocess.run(
+            [sys.executable, "-c", code],
+            cwd=str(Path(__file__).resolve().parents[1]),
+            capture_output=True,
+            text=True,
+            timeout=120,
+            check=False,
+        )
+        assert proc.returncode == 0, f"stderr={proc.stderr}\nstdout={proc.stdout}"
+        json_line = proc.stdout.strip().splitlines()[-1]
+        res = json.loads(json_line)
+
         assert res["algorithm"] == "A2C"
         assert Path(res["artifact_path"]).is_file()
         assert res["artifact_size_bytes"] > 10_000
@@ -125,7 +142,7 @@ class TestFinRLTutorialPipelineAndEndpoints:
         assert res["dry_run_report"]["broker_orders_submitted"] == 0
         assert res["dry_run_report"]["auto_trading_enabled"] is False
 
-        db = QuantDatabase(tmp_path / "quant.db")
+        db = QuantDatabase(db_file)
         models = db.list_rl_models()
         assert len(models) == 1
         assert models[0]["model_id"] == res["model_id"]

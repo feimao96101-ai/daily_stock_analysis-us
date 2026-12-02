@@ -43,16 +43,25 @@ SUPPORTED_ALGORITHMS = ("PPO", "A2C", "DDPG", "TD3")
 
 
 def get_rl_runtime_info() -> Dict[str, Any]:
-    """如实报告当前虚拟环境中真实安装的 RL 框架与安全红线状态。"""
-    import stable_baselines3 as sb3
-    import torch
+    """如实报告当前虚拟环境中真实安装的 RL 框架与安全红线状态。
+
+    使用 importlib.metadata 读取真实已安装包版本，避免在同进程已加载 LightGBM
+    （如 FastAPI 主进程同时服务 Alpha158 与 RL 状态接口）时触发 macOS 双 libomp 冲突。
+    """
+    import importlib.metadata
+
+    def _pkg_ver(name: str) -> str:
+        try:
+            return str(importlib.metadata.version(name))
+        except importlib.metadata.PackageNotFoundError:
+            return ""
 
     finrl_spec = importlib.util.find_spec("finrl")
     finrl_x_exists = (DEFAULT_FINRL_X_DIR / "src" / "trading" / "trade_executor.py").is_file()
     return {
-        "torch_version": str(torch.__version__),
+        "torch_version": _pkg_ver("torch"),
         "gymnasium_version": str(gym.__version__),
-        "stable_baselines3_version": str(sb3.__version__),
+        "stable_baselines3_version": _pkg_ver("stable-baselines3"),
         "finrl_installed": finrl_spec is not None,
         "finrl_x_repo_present": finrl_x_exists,
         "finrl_x_repo_path": str(DEFAULT_FINRL_X_DIR),

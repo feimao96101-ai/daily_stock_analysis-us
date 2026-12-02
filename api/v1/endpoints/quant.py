@@ -45,6 +45,7 @@ from api.v1.schemas.quant import (
     QuantValidationMethodologyResponse,
 )
 from src.quant.cross_check import run_crosscheck_verification
+from src.quant.factor_registry_pipeline import DEFAULT_SP500_PARQUET
 from src.quant.governance import HashChainLedger, QuantKillSwitch
 from src.quant.minute_adapter import MinuteParquetAdapter
 from src.quant.multi_agent_debate import run_multi_agent_debate
@@ -419,6 +420,48 @@ def get_minute_bars(
         count=len(bars),
         bars=bars,
     )
+
+
+@router.get(
+    "/data/daily/{ticker}",
+    response_model=QuantMinuteBarsResponse,
+    summary="读取本地 S&P 500 日线 OHLCV（自动排除脏日）",
+    description="供持仓页、个股详情页与量化数据页的 lightweight-charts K 线图读取本地日线数据（自动过滤 adj_close 全 NaN 脏日）",
+)
+def get_daily_bars(
+    ticker: str,
+    limit: int = Query(180, ge=10, le=800, description="返回最近 N 个交易日"),
+) -> QuantMinuteBarsResponse:
+    tk = ticker.strip().upper()
+    if not DEFAULT_SP500_PARQUET.is_file():
+        raise HTTPException(
+            status_code=404,
+            detail={"error": "daily_parquet_not_found", "message": "本地日线 parquet 不存在"},
+        )
+    try:
+        df = pd.read_parquet(DEFAULT_SP500_PARQUET, filters=[("code", "==", tk)])
+    except Exception:
+        df = pd.read_parquet(DEFAULT_SP500_PARQUET)
+        df = df[df["code"].astype(str).str.upper() == tk]
+
+    df = df.dropna(subset=["adj_close", "open", "high", "low", "close"]).sort_values("date")
+    if df.empty:
+        return QuantMinuteBarsResponse(ticker=tk, resample="1D", count=0, bars=[])
+
+    df = df.tail(int(limit))
+    bars = [
+        QuantMinuteBarItem(
+            timestamp=pd.Timestamp(r["date"]).strftime("%Y-%m-%d"),
+            ticker=tk,
+            open=float(r["open"]),
+            high=float(r["high"]),
+            low=float(r["low"]),
+            close=float(r["close"]),
+            volume=float(r["volume"]) if pd.notna(r["volume"]) else 0.0,
+        )
+        for _, r in df.iterrows()
+    ]
+    return QuantMinuteBarsResponse(ticker=tk, resample="1D", count=len(bars), bars=bars)
 
 
 @router.get(

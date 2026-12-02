@@ -207,3 +207,10 @@ class TestVibeTradingDiscoveryAndRealQuantDB:
             min_data = resp_min.json()
             assert min_data["ticker"] == "AAPL"
             assert min_data["count"] > 10
+
+        resp_daily = client.get("/api/v1/quant/data/daily/AAPL", params={"limit": 30})
+        assert resp_daily.status_code == 200
+        daily_data = resp_daily.json()
+        assert daily_data["ticker"] == "AAPL"
+        assert daily_data["count"] == 30
+        assert all(b["timestamp"] != "2026-11-30" for b in daily_data["bars"])

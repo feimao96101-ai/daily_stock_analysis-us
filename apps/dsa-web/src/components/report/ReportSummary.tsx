@@ -8,6 +8,7 @@ import { ReportDiagnostics } from './ReportDiagnostics';
 import { AnalysisContextSummary } from './AnalysisContextSummary';
 import { QuantFactorPanel } from './QuantFactorPanel';
 import { ReportDebatePanel } from './ReportDebatePanel';
+import { LightweightKlineChart } from '../charts/LightweightKlineChart';
 import { MarketReviewReportView } from './MarketReviewReportView';
 import { getReportText, normalizeReportLanguage } from '../../utils/reportLanguage';
 
@@ -68,6 +69,14 @@ export const ReportSummary: React.FC<ReportSummaryProps> = ({
         details={details}
         isHistory={isHistory}
         watchlist={watchlist}
+      />
+
+      {/* 个股 K 线图（lightweight-charts，支持日线与 1 分钟重采样） */}
+      <LightweightKlineChart
+        ticker={meta.stockCode}
+        heading="个股 K 线图（lightweight-charts）"
+        height={260}
+        defaultExpanded={false}
       />
 
       {/* 量化因子画像（Alpha158）与 AI 结论并排对照 */}

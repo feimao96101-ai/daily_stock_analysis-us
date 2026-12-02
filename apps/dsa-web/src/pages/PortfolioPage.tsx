@@ -10,6 +10,7 @@ import { ApiErrorAlert, Card, Badge, ConfirmDialog, EmptyState, InlineAlert, Sta
 import { BrokerWorkspace } from '../components/portfolio/BrokerWorkspace';
 import apiClient from '../api';
 import { HoldingsBoard, HoldingsOnboarding } from '../components/portfolio/HoldingsBoard';
+import { LightweightKlineChart } from '../components/charts/LightweightKlineChart';
 import type { HoldingsJumpTarget, QuickTradeMode } from '../components/portfolio/HoldingsBoard';
 import { PortfolioSignalSummary } from '../components/decision-signals/DecisionSignalDisplay';
 import { useUiLanguage } from '../contexts/UiLanguageContext';
@@ -2638,6 +2639,17 @@ const PortfolioPage: React.FC = () => {
       </details>
       </>}
       </>}
+      {/* 持仓标的 K 线图（lightweight-charts，不改动现有持仓交互） */}
+      <section className="mt-4" aria-label="持仓标的 K 线图">
+        <LightweightKlineChart
+          ticker={positionRows[0]?.symbol || 'AAPL'}
+          candidateTickers={positionRows.map((p) => p.symbol)}
+          allowTickerInput
+          heading="持仓标的 K 线图（lightweight-charts）"
+          height={280}
+          defaultExpanded={false}
+        />
+      </section>
       <ConfirmDialog
         isOpen={Boolean(pendingDelete)}
         title="删除错误流水"

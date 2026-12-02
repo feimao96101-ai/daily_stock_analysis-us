@@ -45,7 +45,7 @@ from api.v1.schemas.quant import (
     QuantValidationMethodologyResponse,
 )
 from src.quant.cross_check import run_crosscheck_verification
-from src.quant.factor_registry_pipeline import DEFAULT_SP500_PARQUET
+from src.quant.factor_registry_pipeline import DEFAULT_SP500_PARQUET, sync_sp500_manifest
 from src.quant.governance import HashChainLedger, QuantKillSwitch
 from src.quant.minute_adapter import MinuteParquetAdapter
 from src.quant.multi_agent_debate import run_multi_agent_debate
@@ -361,6 +361,10 @@ def list_registered_factors(
 )
 def get_quant_data_manifest() -> QuantDataManifestResponse:
     db = QuantDatabase()
+    try:
+        sync_sp500_manifest(db, DEFAULT_SP500_PARQUET)
+    except Exception:
+        pass
     return QuantDataManifestResponse(
         db_path=str(db.db_path),
         tables=db.list_tables(),
@@ -425,8 +429,8 @@ def get_minute_bars(
 @router.get(
     "/data/daily/{ticker}",
     response_model=QuantMinuteBarsResponse,
-    summary="读取本地 S&P 500 日线 OHLCV（自动排除脏日）",
-    description="供持仓页、个股详情页与量化数据页的 lightweight-charts K 线图读取本地日线数据（自动过滤 adj_close 全 NaN 脏日）",
+    summary="读取本地 S&P 500 日线 OHLCV（有效收盘价口径）",
+    description="供持仓页、个股详情页与量化数据页的 lightweight-charts K 线图读取本地日线数据（使用拆股调整 OHLC，仅过滤 OHLC 缺失行）",
 )
 def get_daily_bars(
     ticker: str,
@@ -444,7 +448,7 @@ def get_daily_bars(
         df = pd.read_parquet(DEFAULT_SP500_PARQUET)
         df = df[df["code"].astype(str).str.upper() == tk]
 
-    df = df.dropna(subset=["adj_close", "open", "high", "low", "close"]).sort_values("date")
+    df = df.dropna(subset=["open", "high", "low", "close"]).sort_values("date")
     if df.empty:
         return QuantMinuteBarsResponse(ticker=tk, resample="1D", count=0, bars=[])
 

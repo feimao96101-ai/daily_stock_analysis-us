@@ -184,3 +184,52 @@ class TestPhase4GovernanceEndpoints:
         assert r_ver.status_code == 200
         assert r_ver.json()["valid"] is True
         assert r_ver.json()["checked_count"] == 2
+
+    def test_debate_snapshot_uses_latest_close_when_adj_close_is_nan(self, tmp_path):
+        import numpy as np
+        import pandas as pd
+        import pytest
+        from src.quant.multi_agent_debate import _load_ticker_market_snapshot
+
+        dates = pd.bdate_range("2026-10-01", periods=30)
+        rows = []
+        for idx, d in enumerate(dates):
+            px = 100.0 + idx
+            # 最后两天模拟 Massive 增量行：close 有效、adj_close 为 NaN
+            adj = np.nan if idx >= 28 else px
+            rows.append(
+                {
+                    "code": "TEST",
+                    "date": d,
+                    "open": px - 0.5,
+                    "high": px + 0.5,
+                    "low": px - 1.0,
+                    "close": px,
+                    "adj_close": adj,
+                    "volume": 1000000.0,
+                    "sector": "Information Technology",
+                }
+            )
+        # 追加一天双空脏日，验证仍被过滤
+        rows.append(
+            {
+                "code": "TEST",
+                "date": dates[-1] + pd.Timedelta(days=1),
+                "open": np.nan,
+                "high": np.nan,
+                "low": np.nan,
+                "close": np.nan,
+                "adj_close": np.nan,
+                "volume": np.nan,
+                "sector": "Information Technology",
+            }
+        )
+        pq = tmp_path / "debate_freshness.parquet"
+        pd.DataFrame(rows).to_parquet(pq, index=False)
+
+        snap = _load_ticker_market_snapshot("TEST", sp500_parquet=pq)
+        assert snap["available"] is True
+        assert snap["as_of"] == dates[-1].strftime("%Y-%m-%d")
+        assert snap["last_close"] == pytest.approx(129.0)
+        assert snap["price_source"] == "close_split_adjusted_fallback"
+        assert snap["bars"] == 30

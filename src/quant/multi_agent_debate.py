@@ -65,15 +65,30 @@ def _load_ticker_market_snapshot(
     if df.empty:
         return {"available": False, "ticker": tk, "reason": f"本地日线库未收录 {tk}"}
 
-    df = df.dropna(subset=["adj_close"]).sort_values("date")
+    # Massive 增量日线提供拆股调整 close，不提供分红调整 adj_close；
+    # 优先使用 adj_close，缺失时无缝回退到拆股调整 close（仅双空行过滤）。
+    if "adj_close" in df.columns:
+        effective_close = df["adj_close"].combine_first(df["close"])
+        used_adj_mask = df["adj_close"].notna()
+    else:
+        effective_close = df["close"]
+        used_adj_mask = pd.Series(False, index=df.index)
+
+    df = (
+        df.assign(effective_close=effective_close, _used_adj=used_adj_mask)
+        .dropna(subset=["effective_close"])
+        .sort_values("date")
+    )
     if len(df) < 25:
         return {"available": False, "ticker": tk, "reason": f"{tk} 有效历史不足 25 个交易日"}
 
-    px = df["adj_close"].to_numpy(dtype=float)
+    px = df["effective_close"].to_numpy(dtype=float)
     vol = df["volume"].to_numpy(dtype=float)
     rets = np.diff(px) / px[:-1]
 
     last_close = float(px[-1])
+    last_used_adj = bool(df["_used_adj"].iloc[-1])
+    price_source = "adj_close" if last_used_adj else "close_split_adjusted_fallback"
     ret_5d = float(px[-1] / px[-6] - 1.0)
     ret_20d = float(px[-1] / px[-21] - 1.0)
     ret_60d = float(px[-1] / px[-61] - 1.0) if len(px) >= 61 else None
@@ -89,6 +104,7 @@ def _load_ticker_market_snapshot(
         "available": True,
         "ticker": tk,
         "as_of": str(pd.Timestamp(df["date"].iloc[-1]))[:10],
+        "price_source": price_source,
         "bars": int(len(df)),
         "last_close": round(last_close, 4),
         "ret_5d": round(ret_5d, 6),

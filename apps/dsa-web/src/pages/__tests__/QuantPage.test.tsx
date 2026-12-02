@@ -225,6 +225,7 @@ describe('QuantPage (Phase 5 UI)', () => {
     expect(await screen.findByTestId('quant-tab-overview')).toBeInTheDocument();
     expect(await screen.findByText('445')).toBeInTheDocument();
     expect(screen.getByText('Alpha158 强制仅画像，不进选股。')).toBeInTheDocument();
+    expect(await screen.findByTestId('quant-daily-as-of')).toHaveTextContent('2026-11-27');
 
     // 2. 数据 + lightweight-charts K 线
     fireEvent.click(screen.getByRole('tab', { name: '数据' }));

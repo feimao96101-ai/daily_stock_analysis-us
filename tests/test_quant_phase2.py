@@ -162,10 +162,32 @@ class TestVibeTradingDiscoveryAndRealQuantDB:
             by_fam[s["family"]] = by_fam.get(s["family"], 0) + 1
         assert by_fam == {"academic": 12, "alpha101": 101, "fundamental": 20, "qlib158": 154}
 
-    def test_sp500_loader_excludes_dirty_2026_11_30(self):
+    def test_sp500_loader_falls_back_to_close_and_excludes_all_nan_dirty_dates(self, tmp_path):
+        import numpy as np
+
+        # 1. 真实 parquet：2026-11-30 / 2026-12-01 的 Massive 增量行 close 有效、adj_close 为 NaN，必须纳入面板
         panel, _raw, dirty = load_sp500_daily_panel()
-        assert "2026-11-30" in dirty
-        assert pd.Timestamp("2026-11-30") not in panel["adj_close"].index
+        assert pd.Timestamp("2026-11-30") in panel["adj_close"].index
+        assert pd.Timestamp("2026-12-01") in panel["adj_close"].index
+        assert "2026-11-30" not in dirty
+        assert "2026-12-01" not in dirty
+        assert str(panel["adj_close"].index.max())[:10] >= "2026-12-01"
+
+        # 2. 合成 parquet：close 与 adj_close 同时全为 NaN 的真正脏日仍必须被严格剔除并记入 dirty
+        syn = pd.DataFrame(
+            [
+                {"code": "AAPL", "date": "2026-11-27", "open": 100.0, "high": 101.0, "low": 99.0, "close": 100.0, "adj_close": 100.0, "volume": 1000.0, "sector": "Tech"},
+                {"code": "AAPL", "date": "2026-11-30", "open": 101.0, "high": 102.0, "low": 100.0, "close": 101.5, "adj_close": np.nan, "volume": 1100.0, "sector": "Tech"},
+                {"code": "AAPL", "date": "2026-12-01", "open": np.nan, "high": np.nan, "low": np.nan, "close": np.nan, "adj_close": np.nan, "volume": np.nan, "sector": "Tech"},
+            ]
+        )
+        syn_path = tmp_path / "syn_sp500.parquet"
+        syn.to_parquet(syn_path, index=False)
+        syn_panel, _syn_raw, syn_dirty = load_sp500_daily_panel(syn_path)
+        assert pd.Timestamp("2026-11-30") in syn_panel["adj_close"].index
+        assert float(syn_panel["adj_close"].loc[pd.Timestamp("2026-11-30"), "AAPL"]) == pytest.approx(101.5)
+        assert syn_dirty == ["2026-12-01"]
+        assert pd.Timestamp("2026-12-01") not in syn_panel["adj_close"].index
 
     @pytest.mark.skipif(
         not DEFAULT_QUANT_DB_PATH.exists(),
@@ -213,4 +235,7 @@ class TestVibeTradingDiscoveryAndRealQuantDB:
         daily_data = resp_daily.json()
         assert daily_data["ticker"] == "AAPL"
         assert daily_data["count"] == 30
-        assert all(b["timestamp"] != "2026-11-30" for b in daily_data["bars"])
+        assert daily_data["bars"][-1]["timestamp"] >= "2026-12-01"
+
+        sp500_ds = next(d for d in man["datasets"] if d["dataset_id"] == "sp500_daily_3y")
+        assert sp500_ds["date_end"] >= "2026-12-01"

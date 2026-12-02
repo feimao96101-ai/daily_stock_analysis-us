@@ -336,6 +336,12 @@ const QuantPage: React.FC = () => {
               <p className="mt-1 text-xs text-muted-text">
                 独立表数量：{manifest?.tables?.length ?? '--'}（不碰 stock_analysis.db）
               </p>
+              <p className="mt-1 font-mono text-xs text-secondary-text" data-testid="quant-daily-as-of">
+                日线最新日期：
+                {manifest?.datasets
+                  ?.find((d) => d.datasetId === 'sp500_daily_3y')
+                  ?.dateEnd?.slice(0, 10) ?? '--'}
+              </p>
             </Card>
 
             <Card variant="bordered" padding="md">

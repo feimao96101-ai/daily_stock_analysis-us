@@ -13,11 +13,22 @@ interface AnalystItem {
   dataGaps: string[];
 }
 
+interface DebateMarketSnapshot {
+  available?: boolean;
+  ticker?: string;
+  asOf?: string;
+  lastClose?: number;
+  priceSource?: string;
+  bars?: number;
+  reason?: string;
+}
+
 interface DebatePayload {
   ticker: string;
   framework: string;
   personaPackagingUsed: boolean;
   generatedAt: string;
+  marketSnapshot?: DebateMarketSnapshot;
   analysts: AnalystItem[];
   debate: {
     bull: { roleTitle: string; thesis: string; arguments: string[]; invalidationConditions: string[] };
@@ -124,6 +135,36 @@ export const ReportDebatePanel: React.FC<ReportDebatePanelProps> = ({
 
       {data ? (
         <div className="mt-4 space-y-4">
+          {/* 行情数据日期与价格口径提示 */}
+          <div
+            data-testid="debate-data-freshness"
+            className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-border/60 bg-elevated/20 px-3 py-2 text-xs"
+          >
+            <div className="flex flex-wrap items-center gap-2 text-foreground">
+              <span className="font-medium">
+                行情数据日期：
+                <span className="font-mono">
+                  {data.marketSnapshot?.available && data.marketSnapshot?.asOf
+                    ? data.marketSnapshot.asOf
+                    : '暂无本地日线'}
+                </span>
+              </span>
+              {data.marketSnapshot?.available && typeof data.marketSnapshot.lastClose === 'number' ? (
+                <span className="font-mono text-secondary-text">
+                  收盘 {data.marketSnapshot.lastClose.toFixed(2)}
+                </span>
+              ) : null}
+              {data.marketSnapshot?.priceSource === 'close_split_adjusted_fallback' ? (
+                <span className="rounded border border-border/60 px-1.5 py-0.5 text-[11px] text-muted-text">
+                  拆股调整收盘价
+                </span>
+              ) : null}
+            </div>
+            <span className="font-mono text-[11px] text-muted-text">
+              生成时间：{data.generatedAt}
+            </span>
+          </div>
+
           {/* 4 位客观职能型分析师 */}
           <div className="grid grid-cols-1 gap-2.5 md:grid-cols-2">
             {data.analysts.map((a) => (

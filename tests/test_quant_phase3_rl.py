@@ -138,7 +138,9 @@ class TestFinRLTutorialPipelineAndEndpoints:
         assert res["algorithm"] == "A2C"
         assert Path(res["artifact_path"]).is_file()
         assert res["artifact_size_bytes"] > 10_000
-        assert "2026-11-30" in res["eval_metrics"]["dirty_dates_excluded"]
+        assert "2026-11-30" not in res["eval_metrics"]["dirty_dates_excluded"]
+        assert "2026-12-01" not in res["eval_metrics"]["dirty_dates_excluded"]
+        assert res["oos_period"][1] >= "2026-12-01"
         assert res["dry_run_report"]["broker_orders_submitted"] == 0
         assert res["dry_run_report"]["auto_trading_enabled"] is False
 

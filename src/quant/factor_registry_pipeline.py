@@ -87,7 +87,16 @@ def _mount_vibe_factors_namespace(vibe_root: Path) -> Path:
 def load_sp500_daily_panel(
     parquet_path: Optional[Path | str] = None,
 ) -> Tuple[Dict[str, Any], pd.DataFrame, List[str]]:
-    """加载 sp500_daily_3y.parquet，严格清洗全 NaN 脏日（如 2026-11-30），构造宽表面板。"""
+    """加载 sp500_daily_3y.parquet，构造宽表面板。
+
+    价格口径说明：
+    - 历史回补段（yfinance auto_adjust=False）同时提供拆股调整 close 与含分红调整 adj_close；
+    - 每日增量段（Massive grouped daily adjusted=true，scripts/update_us_daily.py）提供拆股调整
+      open/high/low/close，但 Massive 不提供分红调整价，因此新追加行的 adj_close 为 NaN；
+    - 本函数统一构造 effective_close = adj_close.combine_first(close)：回补段保留 adj_close，
+      增量段自动回退至拆股调整 close（在 2026-11-27 衔接日 max|close - adj_close| == 0.0）；
+    - 仅当某交易日 adj_close 与 close 同时全为 NaN 时，才判定为全 NaN 脏日并剔除。
+    """
     path = Path(parquet_path) if parquet_path is not None else DEFAULT_SP500_PARQUET
     if not path.is_file():
         raise FileNotFoundError(f"未找到日线 parquet 文件: {path}")
@@ -96,22 +105,27 @@ def load_sp500_daily_panel(
     raw["date"] = pd.to_datetime(raw["date"])
     raw["code"] = raw["code"].astype(str).str.strip().str.upper()
 
-    # 先从原始长表直接检出 adj_close 全 NaN 的脏交易日（防止 pivot_table(dropna=True) 静默丢弃漏记）
-    all_nan_by_date = raw.groupby("date")["adj_close"].apply(lambda s: bool(s.isna().all()))
+    if "adj_close" in raw.columns:
+        raw["effective_close"] = raw["adj_close"].combine_first(raw["close"])
+    else:
+        raw["effective_close"] = raw["close"]
+
+    # 仅当有效收盘价（adj_close 回退 close 后）整日全为 NaN 时，才记为全 NaN 脏交易日
+    all_nan_by_date = raw.groupby("date")["effective_close"].apply(lambda s: bool(s.isna().all()))
     dirty_from_raw = [pd.Timestamp(d).strftime("%Y-%m-%d") for d, is_nan in all_nan_by_date.items() if is_nan]
 
-    adj_close_wide = raw.pivot_table(
-        index="date", columns="code", values="adj_close", aggfunc="last", dropna=False
+    effective_close_wide = raw.pivot_table(
+        index="date", columns="code", values="effective_close", aggfunc="last", dropna=False
     )
     # 使用第 1 期 PIT 面板加载器自动剔除全 NaN 脏交易日
-    pit_loader = PointInTimePanelLoader(adj_close_wide, drop_all_nan_dates=True)
+    pit_loader = PointInTimePanelLoader(effective_close_wide, drop_all_nan_dates=True)
     dirty_dates = sorted(set(dirty_from_raw) | set(pit_loader.dropped_dirty_dates))
-    valid_dates = pit_loader.load_as_of(adj_close_wide.index.max()).index
+    valid_dates = pit_loader.load_as_of(effective_close_wide.index.max()).index
 
     raw_clean = raw[raw["date"].isin(valid_dates)].copy()
     close_raw = raw_clean.pivot_table(index="date", columns="code", values="close", aggfunc="last").loc[valid_dates]
-    adj_close = adj_close_wide.loc[valid_dates]
-    # 按 adj_close / close 复权因子同步复权 OHLC，保持拆股分红一致
+    adj_close = effective_close_wide.loc[valid_dates]
+    # 按 effective_close / close 复权因子同步复权 OHLC：回补段按分红因子复权，增量段因子为 1.0
     adj_ratio = (adj_close / close_raw.replace(0.0, np.nan)).replace([np.inf, -np.inf], np.nan).fillna(1.0)
 
     open_w = raw_clean.pivot_table(index="date", columns="code", values="open", aggfunc="last").loc[valid_dates] * adj_ratio
@@ -127,6 +141,8 @@ def load_sp500_daily_panel(
         .groupby("code")["sector"]
         .last()
         .to_dict()
+        if "sector" in raw_clean.columns
+        else {}
     )
     sector_series = pd.Series({c: sector_map.get(c, "Unknown") for c in adj_close.columns})
 
@@ -143,6 +159,57 @@ def load_sp500_daily_panel(
         "sector": sector_series,
     }
     return panel, raw_clean, dirty_dates
+
+
+def sync_sp500_manifest(
+    db: QuantDatabase,
+    parquet_path: Optional[Path | str] = None,
+) -> Optional[Dict[str, Any]]:
+    """轻量刷新 data_manifest 中的 sp500_daily_3y 元信息（按有效收盘价口径，仅读 4 列）。"""
+    path = Path(parquet_path) if parquet_path is not None else DEFAULT_SP500_PARQUET
+    if not path.is_file():
+        return None
+    stat = path.stat()
+    cols = ["date", "code", "close", "adj_close"]
+    try:
+        raw = pd.read_parquet(path, columns=cols)
+    except Exception:
+        raw = pd.read_parquet(path)
+    raw["date"] = pd.to_datetime(raw["date"])
+    if "adj_close" in raw.columns:
+        effective = raw["adj_close"].combine_first(raw["close"])
+        fallback_mask = raw["adj_close"].isna() & raw["close"].notna()
+        fallback_dates = sorted(
+            pd.Timestamp(d).strftime("%Y-%m-%d") for d in raw.loc[fallback_mask, "date"].dropna().unique()
+        )
+    else:
+        effective = raw["close"]
+        fallback_dates = []
+    raw = raw.assign(_effective=effective)
+    all_nan = raw.groupby("date")["_effective"].apply(lambda s: bool(s.isna().all()))
+    dirty_dates = sorted(pd.Timestamp(d).strftime("%Y-%m-%d") for d, is_nan in all_nan.items() if is_nan)
+    valid = raw[~raw["date"].dt.strftime("%Y-%m-%d").isin(dirty_dates)]
+    if valid.empty:
+        return None
+    record = {
+        "dataset_id": "sp500_daily_3y",
+        "name": "S&P 500 3年日线 OHLCV（有效收盘价口径）",
+        "kind": "daily_ohlcv",
+        "path": str(path),
+        "file_size_bytes": int(stat.st_size),
+        "row_count": int(len(valid)),
+        "ticker_count": int(valid["code"].nunique()),
+        "date_start": str(valid["date"].min())[:10],
+        "date_end": str(valid["date"].max())[:10],
+        "dirty_dates": dirty_dates,
+        "meta": {
+            "note": "adj_close 为空且 close 有效时自动回退拆股调整 close；仅双空日判定为脏日",
+            "trading_days": int(valid["date"].nunique()),
+            "adj_close_fallback_dates": fallback_dates,
+        },
+    }
+    db.upsert_data_manifest(record)
+    return record
 
 
 def discover_vibe_trading_factors(vibe_root: Optional[Path | str] = None) -> List[Dict[str, Any]]:

@@ -162,7 +162,8 @@ class TestAlphalensFactorValidation:
 
         gate_good = evaluate_validation_gate(factor_report=rep_good)
         assert gate_good["passed"] is True
-        assert gate_good["verdict"] == "passed"
+        assert gate_good["stage"] == "factor_validated"
+        assert gate_good["verdict"] == "factor_correlation_passed"
 
         f_bad, r_bad = self._build_synthetic_panel(signal_strength=0.0, seed=22)
         rep_bad = evaluate_factor_alphalens(f_bad, r_bad, n_quantiles=5, min_cross_section=10)
@@ -186,7 +187,8 @@ class TestValidationGateAndVectorBTDowngrade:
             strong, is_window=100, oos_window=40, embargo_days=2, mc_trials=200, bootstrap_n=300, seed=42
         )
         assert res_good["gate"]["passed"] is True
-        assert res_good["gate"]["verdict"] == "passed"
+        assert res_good["gate"]["stage"] == "validated"
+        assert res_good["gate"]["verdict"] == "strategy_passed"
 
         noise = _make_noise_returns(320, seed=6)
         res_bad = run_return_series_validation(
@@ -194,6 +196,96 @@ class TestValidationGateAndVectorBTDowngrade:
         )
         assert res_bad["gate"]["passed"] is False
         assert res_bad["gate"]["verdict"] == "failed"
+
+    def test_walk_forward_overlapping_window_deduplicates_unique_days_no_double_counting(self):
+        """对照实验：20 期每天固定 +1%，训练窗 5、验证窗 5、步长 1。
+        实际仅 15 个唯一验证日，复利收益应为 1.01**15 - 1 ≈ 16.10%，绝不能重复累计成 55 期 / 72.85%。
+        """
+        returns = [0.01] * 20
+        expected_15d = 1.01**15 - 1.0  # 0.160968955...
+
+        wf_overlap = walk_forward_validate(returns, is_window=5, oos_window=5, step=1)
+        assert wf_overlap["n_folds"] == 11
+        assert wf_overlap["oos_windows_overlap"] is True
+        assert wf_overlap["oos_stitch_policy"] == "deduplicated_unique_days"
+        assert wf_overlap["oos_total_samples"] == 15
+        assert wf_overlap["oos_unique_samples"] == 15
+        assert wf_overlap["oos_raw_fold_samples"] == 55
+        assert wf_overlap["oos_stitched_total_return"] == pytest.approx(expected_15d, rel=1e-6)
+        # 每折自身独立统计仍保留 5 期
+        assert all(f["oos_samples"] == 5 for f in wf_overlap["folds"])
+
+        # 默认步长（step=None -> 5）不重叠，行为保持不变
+        wf_default = walk_forward_validate(returns, is_window=5, oos_window=5)
+        assert wf_default["n_folds"] == 3
+        assert wf_default["oos_windows_overlap"] is False
+        assert wf_default["oos_stitch_policy"] == "non_overlapping_stitched"
+        assert wf_default["oos_total_samples"] == 15
+        assert wf_default["oos_raw_fold_samples"] == 15
+        assert wf_default["oos_stitched_total_return"] == pytest.approx(expected_15d, rel=1e-6)
+
+    def test_validation_gate_rejects_single_metric_and_distinguishes_validation_scopes(self):
+        """只传调整后夏普 0.99 必须返回“该项通过，策略证据不足”并列出缺项；
+        因子/复核/策略三类验证结果互相区分，且策略级可强制校验项目 5 条纪律。
+        """
+        # 1. 只传一项 DSR=0.99 -> 单项通过但策略证据不足
+        g_dsr_only = evaluate_validation_gate(dsr_value=0.99)
+        assert g_dsr_only["passed"] is False
+        assert g_dsr_only["stage"] == "incomplete"
+        assert g_dsr_only["verdict"] == "insufficient_evidence"
+        assert g_dsr_only["verdict_label"] == "该项通过，策略证据不足"
+        assert g_dsr_only["missing_required_evidence"] == [
+            "walk_forward",
+            "monte_carlo",
+            "block_bootstrap",
+        ]
+        assert g_dsr_only["checks"][0]["gate"] == "deflated_sharpe_ratio"
+        assert g_dsr_only["checks"][0]["passed"] is True
+
+        # 2. 局部校验各自独立结果，不冒充整套策略通过
+        g_cc = evaluate_validation_gate(
+            crosscheck_report={"passed": True, "verdict": "crosscheck_passed", "secondary_vs_nautilus": {"total_return_diff": 0.001}}
+        )
+        assert g_cc["passed"] is True
+        assert g_cc["stage"] == "crosscheck_validated"
+        assert g_cc["verdict"] == "engines_consistent"
+
+        g_nl = evaluate_validation_gate(no_lookahead_report={"passed": True, "mismatched_cells": 0, "detail": "ok"})
+        assert g_nl["passed"] is True
+        assert g_nl["stage"] == "no_lookahead_validated"
+        assert g_nl["verdict"] == "no_lookahead_passed"
+
+        # 3. 策略级 + require_project_discipline=True：缺项目 5 条纪律时仍返回证据不足
+        wf_ok = {"n_folds": 3, "oos_stitched_sharpe_ann": 1.2, "oos_positive_fold_ratio": 1.0}
+        mc_ok = {"n_trials": 200, "p_value": 0.01}
+        bb_ok = {"sharpe_ci_lower": 0.3}
+        g_missing_disc = evaluate_validation_gate(
+            walk_forward=wf_ok,
+            monte_carlo=mc_ok,
+            block_bootstrap=bb_ok,
+            dsr_value=0.99,
+            require_project_discipline=True,
+        )
+        assert g_missing_disc["passed"] is False
+        assert g_missing_disc["verdict"] == "insufficient_evidence"
+        assert len(g_missing_disc["missing_required_evidence"]) == 5
+
+        g_full_disc = evaluate_validation_gate(
+            walk_forward=wf_ok,
+            monte_carlo=mc_ok,
+            block_bootstrap=bb_ok,
+            dsr_value=0.99,
+            require_project_discipline=True,
+            strategy_discipline={
+                "preregistered": True,
+                "two_period_t_ge_2": True,
+                "beats_equal_weight_and_random": True,
+                "style_adjusted": True,
+                "net_positive_after_cost": True,
+            },
+        )
+        assert g_full_disc["passed"] is True
+        assert g_full_disc["verdict"] == "strategy_passed"
 
 
 class TestQuantValidationEndpoints:

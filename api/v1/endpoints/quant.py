@@ -229,6 +229,7 @@ def run_factor_validation(req: QuantFactorValidationRequest) -> QuantFactorValid
         )
         gate = evaluate_validation_gate(
             engine="alphalens_validation_v1",
+            validation_scope="factor",
             factor_report=report,
             min_abs_rank_ic=req.min_abs_rank_ic,
             min_abs_ic_tstat=req.min_abs_ic_tstat,
@@ -297,6 +298,7 @@ def run_crosscheck(req: QuantCrosscheckRequest) -> QuantCrosscheckResponse:
         )
         gate = evaluate_validation_gate(
             engine="crosscheck_v1",
+            validation_scope="crosscheck",
             crosscheck_report=cc,
         )
     except ValueError as exc:

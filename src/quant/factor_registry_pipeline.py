@@ -360,6 +360,7 @@ def _evaluate_and_store_single_factor(
     )
     gate = evaluate_validation_gate(
         engine="alphalens_validation_v1",
+        validation_scope="factor",
         factor_report=report,
         min_abs_rank_ic=min_abs_rank_ic,
         min_abs_ic_tstat=min_abs_ic_tstat,

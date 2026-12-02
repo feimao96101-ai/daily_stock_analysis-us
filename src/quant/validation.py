@@ -431,7 +431,21 @@ def walk_forward_validate(
             f"（需要 >= {is_window + embargo_days + oos_window}）"
         )
 
-    stitched_oos = np.concatenate(oos_segments)
+    overlapping = step_size < oos_window
+    raw_fold_samples = int(sum(seg.size for seg in oos_segments))
+    unique_oos_indices = sorted({idx for f in folds for idx in range(f.oos_start, f.oos_end)})
+
+    # 严禁将重叠验证窗口直接拼接成一条复利曲线（否则同一交易日会被重复计入多次并放大收益）：
+    # - 默认不重叠（step >= oos_window）时，unique_oos_indices 与逐折拼接完全一致；
+    # - 自定义重叠步长（step < oos_window）时，保留各折独立统计，汇总曲线按唯一交易日去重各计一次日收益。
+    if overlapping:
+        dedup_oos = r[unique_oos_indices]
+        stitched_oos = dedup_oos
+        stitch_policy = "deduplicated_unique_days"
+    else:
+        stitched_oos = np.concatenate(oos_segments)
+        stitch_policy = "non_overlapping_stitched"
+
     is_sharpes = [f.is_sharpe_ann for f in folds]
     oos_sharpes = [f.oos_sharpe_ann for f in folds]
     is_mean = float(np.mean(is_sharpes))
@@ -446,7 +460,11 @@ def walk_forward_validate(
         "step": step_size,
         "embargo_days": embargo_days,
         "n_folds": len(folds),
+        "oos_windows_overlap": overlapping,
+        "oos_stitch_policy": stitch_policy,
         "oos_total_samples": int(stitched_oos.size),
+        "oos_unique_samples": int(len(unique_oos_indices)),
+        "oos_raw_fold_samples": raw_fold_samples,
         "is_sharpe_mean_ann": is_mean,
         "oos_sharpe_mean_ann": oos_mean,
         "oos_stitched_sharpe_ann": _safe_sharpe_ann(stitched_oos, periods_per_year),
@@ -873,9 +891,19 @@ class GateCheckItem:
     threshold: Optional[float] = None
 
 
+PROJECT_STRATEGY_DISCIPLINE_ITEMS: Tuple[Tuple[str, str], ...] = (
+    ("preregistered", "预先登记假设"),
+    ("two_period_t_ge_2", "两段时期 t >= 2"),
+    ("beats_equal_weight_and_random", "跑赢等权基准与随机对照 200 次"),
+    ("style_adjusted", "风格调整后显著"),
+    ("net_positive_after_cost", "扣除 0.10% 单边交易成本后收益为正"),
+)
+
+
 def evaluate_validation_gate(
     *,
     engine: str = "quant_validation_v1",
+    validation_scope: Literal["auto", "strategy", "factor", "crosscheck", "no_lookahead"] = "auto",
     walk_forward: Optional[Dict[str, Any]] = None,
     monte_carlo: Optional[Dict[str, Any]] = None,
     block_bootstrap: Optional[Dict[str, Any]] = None,
@@ -885,6 +913,8 @@ def evaluate_validation_gate(
     no_lookahead_report: Optional[Dict[str, Any]] = None,
     crosscheck_report: Optional[Dict[str, Any]] = None,
     factor_report: Optional[Dict[str, Any]] = None,
+    strategy_discipline: Optional[Dict[str, bool]] = None,
+    require_project_discipline: bool = False,
     min_oos_sharpe: float = 0.0,
     min_oos_positive_fold_ratio: float = 0.5,
     max_mc_p_value: float = 0.05,
@@ -893,12 +923,18 @@ def evaluate_validation_gate(
     min_abs_rank_ic: float = 0.02,
     min_abs_ic_tstat: float = 2.0,
 ) -> Dict[str, Any]:
-    """统一验证门禁判定。
+    """统一验证门禁判定（按验证类型分别列明必需证据，严禁单项指标触发整体验证通过）。
 
     硬约束：
     - 若 engine == "vectorbt"（或任何仅初筛引擎），强制返回 screening_only，不得 passed=True。
-    - 策略/收益序列验证必须同时提供 walk_forward + monte_carlo + block_bootstrap + dsr_value；
-      或因子验证必须提供 factor_report。
+    - 区分四类不同验证结果，互不冒充：
+      1) factor（因子相关性验证）：必需 alphalens_factor_ic -> verdict="factor_correlation_passed"
+      2) crosscheck（双回测引擎复核）：必需 quantdinger_and_nautilus_crosscheck -> verdict="engines_consistent"
+      3) no_lookahead（无前视检验）：必需 no_lookahead_perturbation -> verdict="no_lookahead_passed"
+      4) strategy（整套策略/收益序列验证）：必需 walk_forward + monte_carlo + block_bootstrap +
+         deflated_sharpe_ratio（若 require_project_discipline=True 还须满足预登记/两段时期/
+         等权与随机对照/风格调整/扣 0.10% 成本后为正五项）；缺任一必需项均返回
+         stage="incomplete"、verdict="insufficient_evidence"、passed=False，并列出缺项。
     """
     checks: List[GateCheckItem] = []
 
@@ -912,11 +948,34 @@ def evaluate_validation_gate(
         )
         return {
             "engine": engine,
+            "validation_scope": "screening_only",
             "stage": "screening_only",
             "verdict": "screening_only_not_validated",
+            "verdict_label": "仅初筛（未通过验证）",
             "passed": False,
+            "required_evidence": [],
+            "missing_required_evidence": [],
             "checks": [asdict(c) for c in checks],
         }
+
+    # 判定本次验证类别
+    has_strategy_inputs = any(
+        x is not None
+        for x in (walk_forward, monte_carlo, block_bootstrap, dsr_value, pbo_value, evidence_boundary, strategy_discipline)
+    )
+    if validation_scope == "auto":
+        if has_strategy_inputs or require_project_discipline:
+            scope = "strategy"
+        elif factor_report is not None and crosscheck_report is None and no_lookahead_report is None:
+            scope = "factor"
+        elif crosscheck_report is not None and factor_report is None and no_lookahead_report is None:
+            scope = "crosscheck"
+        elif no_lookahead_report is not None and factor_report is None and crosscheck_report is None:
+            scope = "no_lookahead"
+        else:
+            scope = "strategy"
+    else:
+        scope = validation_scope
 
     if walk_forward is not None:
         oos_sr = float(walk_forward.get("oos_stitched_sharpe_ann", 0.0))
@@ -1044,21 +1103,84 @@ def evaluate_validation_gate(
             )
         )
 
-    if not checks:
+    if strategy_discipline is not None:
+        for key, label in PROJECT_STRATEGY_DISCIPLINE_ITEMS:
+            if key in strategy_discipline:
+                ok = bool(strategy_discipline[key])
+                checks.append(
+                    GateCheckItem(
+                        gate=f"discipline_{key}",
+                        passed=ok,
+                        detail=f"项目策略纪律·{label}：{'满足' if ok else '未满足'}",
+                    )
+                )
+
+    # 每类验证明确列出必需证据，缺任一必需项均返回“证据不足”
+    if scope == "factor":
+        required_evidence = ["alphalens_factor_ic"]
+        passed_stage = "factor_validated"
+        passed_verdict = "factor_correlation_passed"
+        passed_label = "因子相关性通过（非整套策略通过）"
+        failed_label = "因子相关性未通过"
+    elif scope == "crosscheck":
+        required_evidence = ["quantdinger_and_nautilus_crosscheck"]
+        passed_stage = "crosscheck_validated"
+        passed_verdict = "engines_consistent"
+        passed_label = "两个回测引擎结果一致（非整套策略通过）"
+        failed_label = "两个回测引擎结果不一致"
+    elif scope == "no_lookahead":
+        required_evidence = ["no_lookahead_perturbation"]
+        passed_stage = "no_lookahead_validated"
+        passed_verdict = "no_lookahead_passed"
+        passed_label = "无前视校验通过（非整套策略通过）"
+        failed_label = "检测到前视偏差"
+    else:
+        required_evidence = [
+            "walk_forward",
+            "monte_carlo",
+            "block_bootstrap",
+            "deflated_sharpe_ratio",
+        ]
+        if require_project_discipline:
+            required_evidence.extend(f"discipline_{k}" for k, _ in PROJECT_STRATEGY_DISCIPLINE_ITEMS)
+        passed_stage = "validated"
+        passed_verdict = "strategy_passed"
+        passed_label = "整套策略验证通过"
+        failed_label = "策略验证未通过"
+
+    provided_gates = {c.gate for c in checks}
+    missing_required = [req for req in required_evidence if req not in provided_gates]
+
+    if not checks or missing_required:
+        submitted_all_passed = bool(checks) and all(c.passed for c in checks)
+        if submitted_all_passed and scope == "strategy":
+            verdict_label = "该项通过，策略证据不足"
+        elif submitted_all_passed:
+            verdict_label = "已提交项通过，证据不足"
+        else:
+            verdict_label = "证据不足"
         return {
             "engine": engine,
+            "validation_scope": scope,
             "stage": "incomplete",
             "verdict": "insufficient_evidence",
+            "verdict_label": verdict_label,
             "passed": False,
-            "checks": [],
+            "required_evidence": required_evidence,
+            "missing_required_evidence": missing_required,
+            "checks": [asdict(c) for c in checks],
         }
 
     all_passed = all(c.passed for c in checks)
     return {
         "engine": engine,
-        "stage": "validated" if all_passed else "rejected",
-        "verdict": "passed" if all_passed else "failed",
+        "validation_scope": scope,
+        "stage": passed_stage if all_passed else "rejected",
+        "verdict": passed_verdict if all_passed else "failed",
+        "verdict_label": passed_label if all_passed else failed_label,
         "passed": all_passed,
+        "required_evidence": required_evidence,
+        "missing_required_evidence": [],
         "checks": [asdict(c) for c in checks],
     }
 
@@ -1116,6 +1238,7 @@ def run_return_series_validation(
 
     gate = evaluate_validation_gate(
         engine="quant_validation_v1",
+        validation_scope="strategy",
         walk_forward=wf,
         monte_carlo=mc,
         block_bootstrap=bb,

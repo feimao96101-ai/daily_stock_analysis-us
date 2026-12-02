@@ -162,30 +162,36 @@ class TestVibeTradingDiscoveryAndRealQuantDB:
             by_fam[s["family"]] = by_fam.get(s["family"], 0) + 1
         assert by_fam == {"academic": 12, "alpha101": 101, "fundamental": 20, "qlib158": 154}
 
-    def test_sp500_loader_falls_back_to_close_and_excludes_all_nan_dirty_dates(self, tmp_path):
+    def test_sp500_loader_separates_close_and_adj_close_and_excludes_all_nan_dirty_dates(self, tmp_path):
         import numpy as np
 
-        # 1. 真实 parquet：2026-11-30 / 2026-12-01 的 Massive 增量行 close 有效、adj_close 为 NaN，必须纳入面板
+        # 1. 真实 parquet：close_raw 覆盖至 >= 2026-12-01；连续复权 adj_close 严禁直接填成普通 close
         panel, _raw, dirty = load_sp500_daily_panel()
-        assert pd.Timestamp("2026-11-30") in panel["adj_close"].index
-        assert pd.Timestamp("2026-12-01") in panel["adj_close"].index
+        assert panel["freshness"]["close_date_end"] >= "2026-12-01"
+        assert pd.Timestamp("2026-12-01") in panel["close_raw"].index
         assert "2026-11-30" not in dirty
         assert "2026-12-01" not in dirty
-        assert str(panel["adj_close"].index.max())[:10] >= "2026-12-01"
+        # 未回补的日期绝不能被混入连续复权序列 adj_close
+        for pending_d in panel["freshness"]["pending_adj_close_dates"]:
+            assert pd.Timestamp(pending_d) not in panel["adj_close"].index
 
-        # 2. 合成 parquet：close 与 adj_close 同时全为 NaN 的真正脏日仍必须被严格剔除并记入 dirty
+        # 2. 合成 parquet：验证 11-30 缺 adj_close 保留在 close_raw + pending_adj_close_dates，
+        #    12-01 双空真正脏日被记入 dirty_dates 且剔除
         syn = pd.DataFrame(
             [
-                {"code": "AAPL", "date": "2026-11-27", "open": 100.0, "high": 101.0, "low": 99.0, "close": 100.0, "adj_close": 100.0, "volume": 1000.0, "sector": "Tech"},
-                {"code": "AAPL", "date": "2026-11-30", "open": 101.0, "high": 102.0, "low": 100.0, "close": 101.5, "adj_close": np.nan, "volume": 1100.0, "sector": "Tech"},
-                {"code": "AAPL", "date": "2026-12-01", "open": np.nan, "high": np.nan, "low": np.nan, "close": np.nan, "adj_close": np.nan, "volume": np.nan, "sector": "Tech"},
+                {"code": "NVDA", "date": "2026-11-27", "open": 151.9, "high": 152.0, "low": 145.4, "close": 150.49, "adj_close": 150.49, "volume": 1000.0, "sector": "Tech"},
+                {"code": "NVDA", "date": "2026-11-30", "open": 147.3, "high": 153.5, "low": 146.9, "close": 152.55, "adj_close": np.nan, "volume": 1100.0, "sector": "Tech"},
+                {"code": "NVDA", "date": "2026-12-01", "open": np.nan, "high": np.nan, "low": np.nan, "close": np.nan, "adj_close": np.nan, "volume": np.nan, "sector": "Tech"},
             ]
         )
         syn_path = tmp_path / "syn_sp500.parquet"
         syn.to_parquet(syn_path, index=False)
         syn_panel, _syn_raw, syn_dirty = load_sp500_daily_panel(syn_path)
-        assert pd.Timestamp("2026-11-30") in syn_panel["adj_close"].index
-        assert float(syn_panel["adj_close"].loc[pd.Timestamp("2026-11-30"), "AAPL"]) == pytest.approx(101.5)
+        assert syn_panel["freshness"]["close_date_end"] == "2026-11-30"
+        assert syn_panel["freshness"]["adj_close_date_end"] == "2026-11-27"
+        assert syn_panel["freshness"]["pending_adj_close_dates"] == ["2026-11-30"]
+        assert pd.Timestamp("2026-11-30") in syn_panel["close_raw"].index
+        assert pd.Timestamp("2026-11-30") not in syn_panel["adj_close"].index
         assert syn_dirty == ["2026-12-01"]
         assert pd.Timestamp("2026-12-01") not in syn_panel["adj_close"].index
 

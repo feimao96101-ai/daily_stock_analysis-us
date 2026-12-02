@@ -63,6 +63,12 @@ interface ManifestResp {
     dateStart?: string | null;
     dateEnd?: string | null;
     dirtyDates: string[];
+    meta?: {
+      closeDateEnd?: string | null;
+      adjCloseDateEnd?: string | null;
+      pendingAdjCloseDates?: string[];
+      pendingBackfillFields?: string[];
+    };
   }>;
 }
 
@@ -336,12 +342,23 @@ const QuantPage: React.FC = () => {
               <p className="mt-1 text-xs text-muted-text">
                 独立表数量：{manifest?.tables?.length ?? '--'}（不碰 stock_analysis.db）
               </p>
-              <p className="mt-1 font-mono text-xs text-secondary-text" data-testid="quant-daily-as-of">
-                日线最新日期：
-                {manifest?.datasets
-                  ?.find((d) => d.datasetId === 'sp500_daily_3y')
-                  ?.dateEnd?.slice(0, 10) ?? '--'}
-              </p>
+              {(() => {
+                const sp500 = manifest?.datasets?.find((d) => d.datasetId === 'sp500_daily_3y');
+                const closeEnd = sp500?.meta?.closeDateEnd || sp500?.dateEnd?.slice(0, 10) || '--';
+                const adjEnd = sp500?.meta?.adjCloseDateEnd;
+                const pendingCount = sp500?.meta?.pendingAdjCloseDates?.length || 0;
+                return (
+                  <div className="mt-1 space-y-0.5 font-mono text-[11px] text-secondary-text" data-testid="quant-daily-as-of">
+                    <div>收盘价截至：{closeEnd}</div>
+                    {adjEnd ? (
+                      <div className={pendingCount > 0 ? 'text-warning' : 'text-muted-text'}>
+                        复权价截至：{adjEnd}
+                        {pendingCount > 0 ? `（待回补 ${pendingCount} 日）` : ''}
+                      </div>
+                    ) : null}
+                  </div>
+                );
+              })()}
             </Card>
 
             <Card variant="bordered" padding="md">

@@ -103,6 +103,8 @@ export const ReportSummary: React.FC<ReportSummaryProps> = ({
         stockCode={meta.stockCode}
         sentimentScore={summary.sentimentScore}
         actionLabel={summary.actionLabel || summary.operationAdvice}
+        reportCreatedAt={meta.createdAt}
+        isHistory={isHistory}
       />
 
       {/* 资讯区 */}

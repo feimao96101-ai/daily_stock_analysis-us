@@ -45,12 +45,40 @@ class AnalystReport:
     data_gaps: List[str]
 
 
+def _resolve_visible_cutoff_date(as_of_date: Optional[str]) -> Optional[pd.Timestamp]:
+    """将报告生成时间或截止日期转为当时已可见的最新收盘交易日上限（防止历史报告前视）。
+
+    规则：
+    - 纯日期（如 '2026-11-27'）：允许读取 <= 2026-11-27 的收盘数据；
+    - 带时间的 ISO 时间戳（如 '2026-12-02T10:00:00Z'）：换算到美东时区（America/New_York），
+      若早于当日 16:00（美股尚未收盘），则当日收盘价尚不可见，截断至前一日；若 >= 16:00 则允许当日。
+    """
+    if not as_of_date or not str(as_of_date).strip():
+        return None
+    raw_str = str(as_of_date).strip()
+    if len(raw_str) == 10 and raw_str[4] == "-" and raw_str[7] == "-":
+        return pd.Timestamp(raw_str).normalize()
+
+    from datetime import timedelta
+    from zoneinfo import ZoneInfo
+
+    ts = pd.Timestamp(raw_str)
+    et = ZoneInfo("America/New_York")
+    if ts.tzinfo is None:
+        et_dt = ts.to_pydatetime().replace(tzinfo=et)
+    else:
+        et_dt = ts.tz_convert(et).to_pydatetime()
+    cutoff_day = et_dt.date() if et_dt.hour >= 16 else (et_dt.date() - timedelta(days=1))
+    return pd.Timestamp(cutoff_day).normalize()
+
+
 def _load_ticker_market_snapshot(
     ticker: str,
     *,
     sp500_parquet: Optional[Path | str] = None,
+    as_of_date: Optional[str] = None,
 ) -> Dict[str, Any]:
-    """从本地日线 parquet 读取指定标的的最新量价快照（严格剔除全 NaN 脏日）。"""
+    """从本地日线 parquet 读取指定标的快照（严格分离普通收盘价与连续复权指标，支持历史时点防前视）。"""
     path = Path(sp500_parquet) if sp500_parquet is not None else DEFAULT_SP500_PARQUET
     tk = ticker.strip().upper()
     if not path.is_file():
@@ -65,30 +93,59 @@ def _load_ticker_market_snapshot(
     if df.empty:
         return {"available": False, "ticker": tk, "reason": f"本地日线库未收录 {tk}"}
 
-    # Massive 增量日线提供拆股调整 close，不提供分红调整 adj_close；
-    # 优先使用 adj_close，缺失时无缝回退到拆股调整 close（仅双空行过滤）。
+    df = df.copy()
+    df["date"] = pd.to_datetime(df["date"]).dt.normalize()
+    cutoff_ts = _resolve_visible_cutoff_date(as_of_date)
+    if cutoff_ts is not None:
+        df = df[df["date"] <= cutoff_ts]
+        if df.empty:
+            return {
+                "available": False,
+                "ticker": tk,
+                "effective_cutoff_date": cutoff_ts.strftime("%Y-%m-%d"),
+                "reason": f"{tk} 在 {cutoff_ts.strftime('%Y-%m-%d')} 及之前无本地日线数据",
+            }
+
+    # 1. 最新普通收盘价（展示最近收盘价使用 close，不因缺 adj_close 退回旧日）
+    close_df = df.dropna(subset=["close"]).sort_values("date")
+    if close_df.empty:
+        return {"available": False, "ticker": tk, "reason": f"{tk} 缺少有效收盘价数据"}
+
+    close_as_of = str(pd.Timestamp(close_df["date"].iloc[-1]))[:10]
+    last_close = float(close_df["close"].iloc[-1])
+
+    # 2. 连续复权序列（收益、均线、波动率、回撤严格使用口径一致的真实 adj_close，绝不填成普通 close）
     if "adj_close" in df.columns:
-        effective_close = df["adj_close"].combine_first(df["close"])
-        used_adj_mask = df["adj_close"].notna()
+        adj_df = df.dropna(subset=["adj_close"]).sort_values("date")
+        pending_mask = df["close"].notna() & df["adj_close"].isna()
+        pending_adj_dates = sorted(
+            pd.Timestamp(d).strftime("%Y-%m-%d") for d in df.loc[pending_mask, "date"].dropna().unique()
+        )
     else:
-        effective_close = df["close"]
-        used_adj_mask = pd.Series(False, index=df.index)
+        adj_df = df.iloc[0:0]
+        pending_adj_dates = sorted(
+            pd.Timestamp(d).strftime("%Y-%m-%d") for d in close_df["date"].dropna().unique()
+        )
 
-    df = (
-        df.assign(effective_close=effective_close, _used_adj=used_adj_mask)
-        .dropna(subset=["effective_close"])
-        .sort_values("date")
-    )
-    if len(df) < 25:
-        return {"available": False, "ticker": tk, "reason": f"{tk} 有效历史不足 25 个交易日"}
+    if len(adj_df) < 25:
+        return {
+            "available": False,
+            "ticker": tk,
+            "as_of": close_as_of,
+            "close_as_of": close_as_of,
+            "last_close": round(last_close, 4),
+            "pending_adj_close_dates": pending_adj_dates,
+            "reason": f"{tk} 有效复权历史不足 25 个交易日",
+        }
 
-    px = df["effective_close"].to_numpy(dtype=float)
-    vol = df["volume"].to_numpy(dtype=float)
+    px = adj_df["adj_close"].to_numpy(dtype=float)
+    vol = adj_df["volume"].to_numpy(dtype=float)
     rets = np.diff(px) / px[:-1]
 
-    last_close = float(px[-1])
-    last_used_adj = bool(df["_used_adj"].iloc[-1])
-    price_source = "adj_close" if last_used_adj else "close_split_adjusted_fallback"
+    adj_close_as_of = str(pd.Timestamp(adj_df["date"].iloc[-1]))[:10]
+    last_adj_close = float(px[-1])
+    adj_close_lagging = adj_close_as_of < close_as_of
+
     ret_5d = float(px[-1] / px[-6] - 1.0)
     ret_20d = float(px[-1] / px[-21] - 1.0)
     ret_60d = float(px[-1] / px[-61] - 1.0) if len(px) >= 61 else None
@@ -96,22 +153,30 @@ def _load_ticker_market_snapshot(
     ma60 = float(np.mean(px[-60:])) if len(px) >= 60 else None
     vol_20d_ann = float(np.std(rets[-20:], ddof=1) * math.sqrt(252))
     peak_60d = float(np.max(px[-60:])) if len(px) >= 60 else float(np.max(px))
-    dd_from_peak = float(last_close / peak_60d - 1.0)
+    dd_from_peak = float(last_adj_close / peak_60d - 1.0)
     avg_vol_20 = float(np.mean(vol[-20:]))
     vol_ratio = float(vol[-1] / avg_vol_20) if avg_vol_20 > 0 else 1.0
 
     return {
         "available": True,
         "ticker": tk,
-        "as_of": str(pd.Timestamp(df["date"].iloc[-1]))[:10],
-        "price_source": price_source,
-        "bars": int(len(df)),
+        "as_of": close_as_of,
+        "close_as_of": close_as_of,
+        "adj_close_as_of": adj_close_as_of,
+        "indicator_as_of": adj_close_as_of,
+        "adj_close_lagging": adj_close_lagging,
+        "pending_adj_close_dates": pending_adj_dates,
+        "effective_cutoff_date": cutoff_ts.strftime("%Y-%m-%d") if cutoff_ts is not None else None,
+        "price_source": "adj_close" if not adj_close_lagging else "split_close_and_adj_indicators",
+        "bars": int(len(close_df)),
+        "adj_bars": int(len(adj_df)),
         "last_close": round(last_close, 4),
+        "last_adj_close": round(last_adj_close, 4),
         "ret_5d": round(ret_5d, 6),
         "ret_20d": round(ret_20d, 6),
         "ret_60d": round(ret_60d, 6) if ret_60d is not None else None,
-        "above_ma20": bool(last_close > ma20),
-        "above_ma60": bool(last_close > ma60) if ma60 is not None else None,
+        "above_ma20": bool(last_adj_close > ma20),
+        "above_ma60": bool(last_adj_close > ma60) if ma60 is not None else None,
         "vol_20d_ann": round(vol_20d_ann, 6),
         "drawdown_from_60d_high": round(dd_from_peak, 6),
         "volume_ratio_20d": round(vol_ratio, 4),
@@ -125,6 +190,8 @@ def run_multi_agent_debate(
     quick_report_context: Optional[Dict[str, Any]] = None,
     market_snapshot: Optional[Dict[str, Any]] = None,
     fundamental_context: Optional[Dict[str, Any]] = None,
+    as_of_date: Optional[str] = None,
+    use_latest_market_data: bool = False,
     db_path: Optional[Path | str] = None,
     kill_switch_path: Optional[Path | str] = None,
     sp500_parquet: Optional[Path | str] = None,
@@ -136,7 +203,22 @@ def run_multi_agent_debate(
         raise ValueError("ticker 不能为空")
 
     ctx = quick_report_context or {}
-    snap = market_snapshot if market_snapshot is not None else _load_ticker_market_snapshot(tk, sp500_parquet=sp500_parquet)
+    effective_as_of = None if use_latest_market_data else as_of_date
+    if market_snapshot is not None:
+        snap = dict(market_snapshot)
+    else:
+        snap = _load_ticker_market_snapshot(
+            tk,
+            sp500_parquet=sp500_parquet,
+            as_of_date=effective_as_of,
+        )
+    if use_latest_market_data:
+        snap["analysis_mode"] = "latest_reanalysis"
+    elif as_of_date:
+        snap["analysis_mode"] = "historical_as_of"
+    else:
+        snap["analysis_mode"] = "latest"
+    snap["requested_as_of_date"] = as_of_date
     fund = fundamental_context or {}
 
     ks = QuantKillSwitch(state_path=kill_switch_path or DEFAULT_KILL_SWITCH_PATH, db_path=db_path or DEFAULT_QUANT_DB_PATH)
@@ -161,21 +243,37 @@ def run_multi_agent_debate(
 
         tech_stance = "bullish" if tech_score >= 2 else ("bearish" if tech_score <= -2 else "neutral")
         tech_conf = min(0.85, 0.50 + 0.10 * abs(tech_score))
+        close_as_of = snap.get("close_as_of") or snap.get("as_of")
+        adj_as_of = snap.get("adj_close_as_of") or close_as_of
+        adj_lagging = bool(snap.get("adj_close_lagging"))
+        pending_dates = snap.get("pending_adj_close_dates") or []
+        tech_gaps: List[str] = []
+        if adj_lagging:
+            pending_txt = "、".join(pending_dates) if pending_dates else "最近增量日"
+            tech_summary = (
+                f"{tk} 最新收盘 {snap.get('last_close')}（{close_as_of} 普通收盘价）；"
+                f"连续复权指标（涨跌/均线/波动率）截至 {adj_as_of}（{pending_txt} 复权价待回补），"
+                f"5日/20日复权涨跌 {r5:+.2%}/{r20:+.2%}，年化波动率 {vol_ann:.1%}。"
+            )
+            tech_gaps.append(f"复权收盘价待回补（{pending_txt}），连续复权指标截至 {adj_as_of}")
+        else:
+            tech_summary = (
+                f"{tk} 截至 {close_as_of} 收盘 {snap.get('last_close')}，"
+                f"5日/20日复权涨跌 {r5:+.2%}/{r20:+.2%}，年化波动率 {vol_ann:.1%}。"
+            )
+
         tech_report = AnalystReport(
             agent_id="technical_analyst",
             role_title="技术与量价分析师",
             stance=tech_stance,
             confidence=round(tech_conf, 2),
-            summary=(
-                f"{tk} 截至 {snap.get('as_of')} 收盘 {snap.get('last_close')}，"
-                f"5日/20日涨跌 {r5:+.2%}/{r20:+.2%}，年化波动率 {vol_ann:.1%}。"
-            ),
+            summary=tech_summary,
             evidence=[
-                f"20日均线位置：{'站上 MA20' if above_ma20 else '低于 MA20'}",
-                f"60日高点回撤：{float(snap.get('drawdown_from_60d_high', 0.0)):+.2%}",
+                f"20日均线位置（截至 {adj_as_of} 复权序列）：{'站上 MA20' if above_ma20 else '低于 MA20'}",
+                f"60日高点回撤（截至 {adj_as_of} 复权序列）：{float(snap.get('drawdown_from_60d_high', 0.0)):+.2%}",
                 f"20日量比：{float(snap.get('volume_ratio_20d', 1.0)):.2f}x",
             ],
-            data_gaps=[],
+            data_gaps=tech_gaps,
         )
     else:
         tech_report = AnalystReport(
@@ -432,6 +530,10 @@ def run_multi_agent_debate(
         action=pm_action,
         payload={
             "framework": result["framework"],
+            "analysis_mode": snap.get("analysis_mode"),
+            "requested_as_of_date": snap.get("requested_as_of_date"),
+            "close_as_of": snap.get("close_as_of") or snap.get("as_of"),
+            "adj_close_as_of": snap.get("adj_close_as_of"),
             "net_analyst_stance": net_stance,
             "risk_verdict": risk_verdict,
             "kill_switch_engaged": bool(ks_status["engaged"]),

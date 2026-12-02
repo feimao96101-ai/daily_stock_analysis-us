@@ -185,51 +185,150 @@ class TestPhase4GovernanceEndpoints:
         assert r_ver.json()["valid"] is True
         assert r_ver.json()["checked_count"] == 2
 
-    def test_debate_snapshot_uses_latest_close_when_adj_close_is_nan(self, tmp_path):
+    def test_nvda_case_price_separation_backfill_and_historical_as_of_cutoff(self, tmp_path):
+        """固定英伟达验收用例：
+        1) 11-27(150.49, 含复权)、11-30(152.55, 缺复权)、12-01(156.67, 缺复权)：
+           打开 12-02 报告必须展示 156.67(12-01 普通收盘价)，同时复权指标标明截至 11-27；
+        2) 幂等回补 adj_close 后（重复运行第 2 次更新 0 条），复权指标推进至 12-01；
+        3) 打开 11-27 历史报告严禁读到 11-30/12-01 行情；显式选择按最新行情重跑才读到 12-01。
+        """
         import numpy as np
         import pandas as pd
         import pytest
-        from src.quant.multi_agent_debate import _load_ticker_market_snapshot
+        from scripts.update_us_daily import backfill_adj_close, summarize_price_freshness
+        from src.quant.multi_agent_debate import _load_ticker_market_snapshot, run_multi_agent_debate
 
-        dates = pd.bdate_range("2026-10-01", periods=30)
+        # 构造 28 个历史交易日 + 固定 2026-11-27 / 2026-11-30 / 2026-12-01 三日英伟达数据
+        pre_dates = pd.bdate_range("2026-10-19", periods=28)
         rows = []
-        for idx, d in enumerate(dates):
-            px = 100.0 + idx
-            # 最后两天模拟 Massive 增量行：close 有效、adj_close 为 NaN
-            adj = np.nan if idx >= 28 else px
+        for idx, d in enumerate(pre_dates):
+            px = 135.0 + idx * 0.5
             rows.append(
                 {
-                    "code": "TEST",
+                    "code": "NVDA",
                     "date": d,
                     "open": px - 0.5,
                     "high": px + 0.5,
                     "low": px - 1.0,
                     "close": px,
-                    "adj_close": adj,
-                    "volume": 1000000.0,
+                    "adj_close": px,
+                    "volume": 200_000_000.0,
                     "sector": "Information Technology",
                 }
             )
-        # 追加一天双空脏日，验证仍被过滤
-        rows.append(
-            {
-                "code": "TEST",
-                "date": dates[-1] + pd.Timedelta(days=1),
-                "open": np.nan,
-                "high": np.nan,
-                "low": np.nan,
-                "close": np.nan,
-                "adj_close": np.nan,
-                "volume": np.nan,
-                "sector": "Information Technology",
-            }
+        rows.extend(
+            [
+                {
+                    "code": "NVDA",
+                    "date": pd.Timestamp("2026-11-27"),
+                    "open": 151.90,
+                    "high": 151.98,
+                    "low": 145.39,
+                    "close": 150.49,
+                    "adj_close": 150.49,
+                    "volume": 185_759_600.0,
+                    "sector": "Information Technology",
+                },
+                {
+                    "code": "NVDA",
+                    "date": pd.Timestamp("2026-11-30"),
+                    "open": 147.32,
+                    "high": 153.47,
+                    "low": 146.88,
+                    "close": 152.55,
+                    "adj_close": np.nan,
+                    "volume": 282_858_200.0,
+                    "sector": "Information Technology",
+                },
+                {
+                    "code": "NVDA",
+                    "date": pd.Timestamp("2026-12-01"),
+                    "open": 157.04,
+                    "high": 159.98,
+                    "low": 155.57,
+                    "close": 156.67,
+                    "adj_close": np.nan,
+                    "volume": 233_019_800.0,
+                    "sector": "Information Technology",
+                },
+            ]
         )
-        pq = tmp_path / "debate_freshness.parquet"
-        pd.DataFrame(rows).to_parquet(pq, index=False)
+        df_base = pd.DataFrame(rows)
+        pq = tmp_path / "nvda_case.parquet"
+        df_base.to_parquet(pq, index=False)
 
-        snap = _load_ticker_market_snapshot("TEST", sp500_parquet=pq)
-        assert snap["available"] is True
-        assert snap["as_of"] == dates[-1].strftime("%Y-%m-%d")
-        assert snap["last_close"] == pytest.approx(129.0)
-        assert snap["price_source"] == "close_split_adjusted_fallback"
-        assert snap["bars"] == 30
+        # 检查更新器双日期统计
+        fr = summarize_price_freshness(df_base)
+        assert fr["close_date_end"] == "2026-12-01"
+        assert fr["adj_close_date_end"] == "2026-11-27"
+        assert fr["pending_adj_close_dates"] == ["2026-11-30", "2026-12-01"]
+        assert fr["pending_backfill_fields"] == ["adj_close"]
+
+        # 验收 1：12-02 盘前报告 -> 普通收盘价 156.67(12-01)，复权指标截至 11-27，不混用口径
+        db_file = tmp_path / "quant.db"
+        ks_file = tmp_path / "ks.json"
+        res_dec02 = run_multi_agent_debate(
+            "NVDA",
+            as_of_date="2026-12-02T09:00:00-05:00",
+            sp500_parquet=pq,
+            db_path=db_file,
+            kill_switch_path=ks_file,
+        )
+        snap02 = res_dec02["market_snapshot"]
+        assert snap02["available"] is True
+        assert snap02["close_as_of"] == "2026-12-01"
+        assert snap02["last_close"] == pytest.approx(156.67)
+        assert snap02["adj_close_as_of"] == "2026-11-27"
+        assert snap02["last_adj_close"] == pytest.approx(150.49)
+        assert snap02["adj_close_lagging"] is True
+        assert snap02["pending_adj_close_dates"] == ["2026-11-30", "2026-12-01"]
+        tech_summary = res_dec02["analysts"][0]["summary"]
+        assert "156.67" in tech_summary and "2026-12-01" in tech_summary and "2026-11-27" in tech_summary
+
+        # 验收 2：历史报告（2026-11-27）严禁读到 11-30 / 12-01 行情
+        snap_hist = _load_ticker_market_snapshot("NVDA", sp500_parquet=pq, as_of_date="2026-11-27")
+        assert snap_hist["close_as_of"] == "2026-11-27"
+        assert snap_hist["last_close"] == pytest.approx(150.49)
+        assert snap_hist["adj_close_as_of"] == "2026-11-27"
+        assert snap_hist["adj_close_lagging"] is False
+
+        # 验收 3：历史报告显式选择“按最新行情重新分析” -> 作为新分析读到 12-01
+        res_re = run_multi_agent_debate(
+            "NVDA",
+            as_of_date="2026-11-27",
+            use_latest_market_data=True,
+            sp500_parquet=pq,
+            db_path=db_file,
+            kill_switch_path=ks_file,
+        )
+        assert res_re["market_snapshot"]["analysis_mode"] == "latest_reanalysis"
+        assert res_re["market_snapshot"]["close_as_of"] == "2026-12-01"
+        assert res_re["market_snapshot"]["last_close"] == pytest.approx(156.67)
+
+        # 验收 4：幂等回补 adj_close（同一股票同一日期只更新一条，重复运行第 2 次 updated_rows==0）
+        updates = pd.DataFrame(
+            [
+                {"code": "NVDA", "date": "2026-11-30", "adj_close": 152.55},
+                {"code": "NVDA", "date": "2026-12-01", "adj_close": 156.67},
+                # 故意重复一条验证去重幂等
+                {"code": "NVDA", "date": "2026-12-01", "adj_close": 156.67},
+            ]
+        )
+        filled_1, st_1 = backfill_adj_close(df_base, updates)
+        assert len(filled_1) == len(df_base)
+        assert st_1["updated_rows"] == 2
+        assert st_1["freshness"]["adj_close_date_end"] == "2026-12-01"
+        assert st_1["freshness"]["pending_adj_close_dates"] == []
+
+        filled_2, st_2 = backfill_adj_close(filled_1, updates)
+        assert len(filled_2) == len(df_base)
+        assert st_2["updated_rows"] == 0
+
+        # 回补写入后，复权指标推进到 12-01
+        pq_filled = tmp_path / "nvda_filled.parquet"
+        filled_2.to_parquet(pq_filled, index=False)
+        snap_after = _load_ticker_market_snapshot("NVDA", sp500_parquet=pq_filled, as_of_date="2026-12-02T09:00:00-05:00")
+        assert snap_after["close_as_of"] == "2026-12-01"
+        assert snap_after["adj_close_as_of"] == "2026-12-01"
+        assert snap_after["adj_close_lagging"] is False
+        assert snap_after["last_adj_close"] == pytest.approx(156.67)

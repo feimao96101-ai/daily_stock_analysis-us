@@ -297,6 +297,8 @@ class QuantDebateRequest(BaseModel):
     action_label: Optional[str] = Field(None, description="快速版 AI 报告建议标签")
     news_summary: Optional[str] = Field(None, description="资讯摘要上下文")
     fundamental_context: Optional[Dict[str, Any]] = Field(None, description="可选基本面字段（pe_ratio/roe/revenue_growth_yoy）")
+    as_of_date: Optional[str] = Field(None, description="报告生成时间或截止日期（ISO 时间戳或 YYYY-MM-DD），传入后严禁读取该时点之后的行情")
+    use_latest_market_data: bool = Field(False, description="是否按最新行情作为一次新分析重跑")
 
 
 class QuantDebateResponse(BaseModel):

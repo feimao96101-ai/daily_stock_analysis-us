@@ -17,9 +17,19 @@ interface DebateMarketSnapshot {
   available?: boolean;
   ticker?: string;
   asOf?: string;
+  closeAsOf?: string;
+  adjCloseAsOf?: string;
+  indicatorAsOf?: string;
+  adjCloseLagging?: boolean;
+  pendingAdjCloseDates?: string[];
+  effectiveCutoffDate?: string | null;
+  analysisMode?: 'historical_as_of' | 'latest_reanalysis' | 'latest' | string;
+  requestedAsOfDate?: string | null;
   lastClose?: number;
+  lastAdjClose?: number;
   priceSource?: string;
   bars?: number;
+  adjBars?: number;
   reason?: string;
 }
 
@@ -62,6 +72,8 @@ interface ReportDebatePanelProps {
   stockCode: string;
   sentimentScore?: number;
   actionLabel?: string;
+  reportCreatedAt?: string;
+  isHistory?: boolean;
 }
 
 const stanceBadgeClass = (stance: string): string => {
@@ -84,12 +96,14 @@ export const ReportDebatePanel: React.FC<ReportDebatePanelProps> = ({
   stockCode,
   sentimentScore,
   actionLabel,
+  reportCreatedAt,
+  isHistory,
 }) => {
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [data, setData] = useState<DebatePayload | null>(null);
 
-  const handleRunDebate = async () => {
+  const handleRunDebate = async (useLatestMarketData = false) => {
     if (!stockCode) return;
     setLoading(true);
     setError(null);
@@ -98,6 +112,8 @@ export const ReportDebatePanel: React.FC<ReportDebatePanelProps> = ({
         ticker: stockCode,
         sentiment_score: typeof sentimentScore === 'number' ? sentimentScore : null,
         action_label: actionLabel || null,
+        as_of_date: reportCreatedAt || null,
+        use_latest_market_data: useLatestMarketData,
       });
       setData(toCamelCase<DebatePayload>(resp.data));
     } catch (err: unknown) {
@@ -117,14 +133,33 @@ export const ReportDebatePanel: React.FC<ReportDebatePanelProps> = ({
             上方单一 AI 报告为快速版；深度分析由 4 职能分析师 + 多空辩论 + 风控官 + 组合经理协同完成（无人物包装，不自动下单），结果记入哈希链账本。
           </p>
         </div>
-        <button
-          type="button"
-          onClick={handleRunDebate}
-          disabled={loading}
-          className="rounded-lg border border-primary/50 bg-primary/10 px-3 py-1.5 text-xs font-medium text-foreground transition-colors hover:bg-primary/20 disabled:opacity-50"
-        >
-          {loading ? '辩论推演中...' : data ? '重新发起深度辩论' : '发起多智能体深度辩论'}
-        </button>
+        <div className="flex flex-wrap items-center gap-2">
+          <button
+            type="button"
+            onClick={() => void handleRunDebate(false)}
+            disabled={loading}
+            className="rounded-lg border border-primary/50 bg-primary/10 px-3 py-1.5 text-xs font-medium text-foreground transition-colors hover:bg-primary/20 disabled:opacity-50"
+          >
+            {loading
+              ? '辩论推演中...'
+              : data
+                ? isHistory
+                  ? '按报告时点重算'
+                  : '重新发起深度辩论'
+                : '发起多智能体深度辩论'}
+          </button>
+          {reportCreatedAt ? (
+            <button
+              type="button"
+              onClick={() => void handleRunDebate(true)}
+              disabled={loading}
+              data-testid="debate-run-latest-btn"
+              className="rounded-lg border border-border/70 bg-elevated/40 px-3 py-1.5 text-xs font-medium text-secondary-text transition-colors hover:text-foreground disabled:opacity-50"
+            >
+              按最新行情重新分析
+            </button>
+          ) : null}
+        </div>
       </div>
 
       {error ? (
@@ -135,17 +170,17 @@ export const ReportDebatePanel: React.FC<ReportDebatePanelProps> = ({
 
       {data ? (
         <div className="mt-4 space-y-4">
-          {/* 行情数据日期与价格口径提示 */}
+          {/* 行情数据日期与分口径提示 */}
           <div
             data-testid="debate-data-freshness"
             className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-border/60 bg-elevated/20 px-3 py-2 text-xs"
           >
             <div className="flex flex-wrap items-center gap-2 text-foreground">
               <span className="font-medium">
-                行情数据日期：
+                收盘价日期：
                 <span className="font-mono">
-                  {data.marketSnapshot?.available && data.marketSnapshot?.asOf
-                    ? data.marketSnapshot.asOf
+                  {data.marketSnapshot?.available && (data.marketSnapshot?.closeAsOf || data.marketSnapshot?.asOf)
+                    ? data.marketSnapshot.closeAsOf || data.marketSnapshot.asOf
                     : '暂无本地日线'}
                 </span>
               </span>
@@ -154,9 +189,29 @@ export const ReportDebatePanel: React.FC<ReportDebatePanelProps> = ({
                   收盘 {data.marketSnapshot.lastClose.toFixed(2)}
                 </span>
               ) : null}
-              {data.marketSnapshot?.priceSource === 'close_split_adjusted_fallback' ? (
+              {data.marketSnapshot?.available && data.marketSnapshot?.adjCloseAsOf ? (
+                <span
+                  data-testid="debate-adj-indicator-date"
+                  className={`rounded border px-1.5 py-0.5 text-[11px] font-mono ${
+                    data.marketSnapshot.adjCloseLagging
+                      ? 'border-warning/50 bg-warning/10 text-warning'
+                      : 'border-border/60 text-muted-text'
+                  }`}
+                >
+                  复权指标截至 {data.marketSnapshot.adjCloseAsOf}
+                  {data.marketSnapshot.adjCloseLagging
+                    ? `（待回补：${(data.marketSnapshot.pendingAdjCloseDates || []).join('、') || '最新增量日'}）`
+                    : ''}
+                </span>
+              ) : null}
+              {data.marketSnapshot?.analysisMode === 'historical_as_of' && data.marketSnapshot?.effectiveCutoffDate ? (
                 <span className="rounded border border-border/60 px-1.5 py-0.5 text-[11px] text-muted-text">
-                  拆股调整收盘价
+                  历史报告口径（截至 {data.marketSnapshot.effectiveCutoffDate}）
+                </span>
+              ) : null}
+              {data.marketSnapshot?.analysisMode === 'latest_reanalysis' ? (
+                <span className="rounded border border-primary/40 bg-primary/10 px-1.5 py-0.5 text-[11px] text-foreground">
+                  新分析（按最新行情重跑）
                 </span>
               ) : null}
             </div>

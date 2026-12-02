@@ -546,6 +546,8 @@ def run_debate(req: QuantDebateRequest) -> QuantDebateResponse:
                 "news_summary": req.news_summary,
             },
             fundamental_context=req.fundamental_context,
+            as_of_date=req.as_of_date,
+            use_latest_market_data=req.use_latest_market_data,
         )
     except ValueError as exc:
         raise HTTPException(

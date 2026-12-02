@@ -36,6 +36,7 @@ import requests
 
 ROOT = Path(__file__).resolve().parents[1]
 DATA = ROOT / "data" / "us_daily" / "sp500_daily_3y.parquet"
+FRESHNESS = ROOT / "data" / "us_daily" / "freshness.json"
 SECTORS = ROOT / "data" / "screening" / "sp500_sectors.json"
 LOG = ROOT / "data" / "us_daily" / "update.log"
 LOCK = ROOT / "data" / "us_daily" / ".update.lock"
@@ -147,6 +148,108 @@ def jump_alerts(df: pd.DataFrame, new_days: list[pd.Timestamp], splits: list[dic
     return [f"{r.code} {r.date.date()} {r.ret:+.1%}" for r in hit.itertuples() if (r.code, r.date) not in split_keys]
 
 
+def summarize_price_freshness(df: pd.DataFrame) -> dict:
+    """分别统计普通收盘价（close）与复权收盘价（adj_close）的有效日期及待回补字段。"""
+    if df.empty:
+        return {
+            "close_date_start": None,
+            "close_date_end": None,
+            "adj_close_date_start": None,
+            "adj_close_date_end": None,
+            "pending_adj_close_dates": [],
+            "pending_backfill_fields": [],
+            "all_nan_dirty_dates": [],
+            "total_rows": 0,
+            "ticker_count": 0,
+        }
+    d = df.copy()
+    d["date"] = pd.to_datetime(d["date"]).dt.normalize()
+    has_adj = "adj_close" in d.columns
+
+    close_valid = d[d["close"].notna()]
+    adj_valid = d[d["adj_close"].notna()] if has_adj else d.iloc[0:0]
+
+    close_start = close_valid["date"].min().strftime("%Y-%m-%d") if not close_valid.empty else None
+    close_end = close_valid["date"].max().strftime("%Y-%m-%d") if not close_valid.empty else None
+    adj_start = adj_valid["date"].min().strftime("%Y-%m-%d") if not adj_valid.empty else None
+    adj_end = adj_valid["date"].max().strftime("%Y-%m-%d") if not adj_valid.empty else None
+
+    if has_adj:
+        pending_mask = d["close"].notna() & d["adj_close"].isna()
+        pending_dates = sorted(pd.Timestamp(x).strftime("%Y-%m-%d") for x in d.loc[pending_mask, "date"].unique())
+        both_nan_by_date = d.groupby("date").apply(
+            lambda g: bool(g["close"].isna().all() and g["adj_close"].isna().all()),
+            include_groups=False,
+        )
+    else:
+        pending_dates = sorted(pd.Timestamp(x).strftime("%Y-%m-%d") for x in close_valid["date"].unique())
+        both_nan_by_date = d.groupby("date")["close"].apply(lambda s: bool(s.isna().all()))
+
+    dirty_dates = sorted(pd.Timestamp(dt).strftime("%Y-%m-%d") for dt, is_nan in both_nan_by_date.items() if is_nan)
+    return {
+        "close_date_start": close_start,
+        "close_date_end": close_end,
+        "adj_close_date_start": adj_start,
+        "adj_close_date_end": adj_end,
+        "pending_adj_close_dates": pending_dates,
+        "pending_backfill_fields": ["adj_close"] if pending_dates else [],
+        "all_nan_dirty_dates": dirty_dates,
+        "total_rows": int(len(d)),
+        "ticker_count": int(d["code"].nunique()) if "code" in d.columns else 0,
+    }
+
+
+def write_freshness_state(df: pd.DataFrame, target_path: Path | None = None) -> dict:
+    """将双口径有效日期与待回补状态原子写入 freshness.json。"""
+    state = summarize_price_freshness(df)
+    state["updated_at"] = datetime.now(ET).isoformat(timespec="seconds")
+    out = target_path or FRESHNESS
+    out.parent.mkdir(parents=True, exist_ok=True)
+    tmp = out.with_suffix(".json.tmp")
+    tmp.write_text(json.dumps(state, ensure_ascii=False, indent=2), encoding="utf-8")
+    os.replace(tmp, out)
+    return state
+
+
+def backfill_adj_close(df: pd.DataFrame, adj_updates: pd.DataFrame) -> tuple[pd.DataFrame, dict]:
+    """幂等回补缺失的 adj_close：同一股票、同一日期只更新一条，不增删行、不改普通 OHLCV。"""
+    base = df.copy()
+    base["code"] = base["code"].astype(str).str.strip().str.upper()
+    base["date"] = pd.to_datetime(base["date"]).dt.normalize()
+    if "adj_close" not in base.columns:
+        base["adj_close"] = float("nan")
+
+    # 保证同一 (code, date) 在基表中唯一
+    base = base.drop_duplicates(["code", "date"], keep="last").sort_values(["code", "date"]).reset_index(drop=True)
+
+    if adj_updates is None or adj_updates.empty:
+        freshness = summarize_price_freshness(base)
+        return base, {"matched_rows": 0, "updated_rows": 0, "freshness": freshness}
+
+    upd = adj_updates[["code", "date", "adj_close"]].copy()
+    upd["code"] = upd["code"].astype(str).str.strip().str.upper()
+    upd["date"] = pd.to_datetime(upd["date"]).dt.normalize()
+    upd["adj_close"] = pd.to_numeric(upd["adj_close"], errors="coerce")
+    upd = upd.dropna(subset=["adj_close"]).drop_duplicates(["code", "date"], keep="last")
+
+    lookup = upd.set_index(["code", "date"])["adj_close"]
+    keys = pd.MultiIndex.from_arrays([base["code"], base["date"]])
+    incoming = lookup.reindex(keys).to_numpy()
+    matched_mask = pd.notna(incoming)
+
+    old_vals = pd.to_numeric(base["adj_close"], errors="coerce").to_numpy()
+    changed_mask = matched_mask & (pd.isna(old_vals) | (old_vals != incoming))
+    if changed_mask.any():
+        base.loc[changed_mask, "adj_close"] = incoming[changed_mask]
+
+    freshness = summarize_price_freshness(base)
+    return base, {
+        "matched_rows": int(matched_mask.sum()),
+        "updated_rows": int(changed_mask.sum()),
+        "freshness": freshness,
+    }
+
+
 def main() -> int:
     ap = argparse.ArgumentParser()
     ap.add_argument("--dry-run", action="store_true")
@@ -222,7 +325,10 @@ def run(data_path: Path, dry_run: bool) -> int:
         day += timedelta(days=1)
 
     if not new_frames:
-        log("up_to_date", last=str(last), holidays=holidays)
+        freshness = summarize_price_freshness(df)
+        if not dry_run:
+            write_freshness_state(df, data_path.parent / "freshness.json")
+        log("up_to_date", last=str(last), holidays=holidays, freshness=freshness)
         return 0
 
     new = pd.concat(new_frames, ignore_index=True)
@@ -232,11 +338,12 @@ def run(data_path: Path, dry_run: bool) -> int:
     merged = merged.drop_duplicates(["code", "date"], keep="last").sort_values(["code", "date"])
     missing = {d.date().isoformat(): sorted(universe - set(new.loc[new["date"] == d, "code"])) for d in new_days}
     alerts = jump_alerts(merged, new_days, splits)
+    freshness = summarize_price_freshness(merged)
 
     summary = dict(added_days=[d.date().isoformat() for d in new_days], added_rows=len(new),
                    holidays=holidays, splits=[f"{s['code']} {s['execution_date'].date()} {s['split_from']:g}->{s['split_to']:g}" for s in splits],
                    missing_per_day={k: v[:20] for k, v in missing.items() if v}, jump_alerts=alerts,
-                   total_rows=len(merged), dry_run=dry_run)
+                   total_rows=len(merged), freshness=freshness, dry_run=dry_run)
     if dry_run:
         log("dry_run", **summary)
         return 0
@@ -246,6 +353,7 @@ def run(data_path: Path, dry_run: bool) -> int:
     if data_path.exists():
         os.replace(data_path, data_path.with_suffix(".parquet.prev"))
     os.replace(tmp, data_path)
+    write_freshness_state(merged, data_path.parent / "freshness.json")
     log("updated", **summary)
     return 0
 

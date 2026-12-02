@@ -32,6 +32,7 @@ lark-oapi>=1.0.0             # Feishu API
 
 # Data processing
 pandas>=2.0.0               # Data analysis
+pyarrow>=14.0.0             # Apache Arrow; required by src/quant/minute_adapter.py (1-minute Parquet)
 pypinyin>=0.50.0            # Name-to-code resolver (pinyin matching)
 openpyxl>=3.1.0             # Excel (.xlsx) parsing for import
 numpy>=1.24.0               # Numeric computing
@@ -86,3 +87,7 @@ fxmacrodata-public-client @ https://github.com/fxmacrodata/fxmacrodata-public-cl
 
 # [US-custom] Alpha158 quant factor panel (src/services/quant_factor_service.py) loads a LightGBM model
 lightgbm>=4.7.0
+
+# [US-custom] Reinforcement learning (src/quant/rl_engine.py) uses Gymnasium envs
+# at import time; the offline CI gate collects test_quant_phase3_rl.py.
+gymnasium>=0.29.0

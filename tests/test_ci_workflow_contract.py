@@ -406,14 +406,10 @@ def test_release_workflow_unifies_atomic_publish_and_native_arm64() -> None:
     assert set(jobs["docker-merge-manifest"]["needs"]) == {
         "pre-release-gate",
         "docker-build",
-        "desktop-windows",
-        "desktop-macos",
     }
     assert set(jobs["publish-release"]["needs"]) == {
         "pre-release-gate",
         "docker-merge-manifest",
-        "desktop-windows",
-        "desktop-macos",
     }
     pre_outputs = jobs["pre-release-gate"]["outputs"]
     assert "ghcr_repo" in pre_outputs

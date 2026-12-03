@@ -411,6 +411,16 @@ def test_release_workflow_unifies_atomic_publish_and_native_arm64() -> None:
         "pre-release-gate",
         "docker-merge-manifest",
     }
+    gate = jobs["pre-release-gate"]
+    publish = jobs["publish-release"]
+    assert gate.get("permissions", release["permissions"])["contents"] == "read"
+    assert publish["permissions"]["contents"] == "write"
+    assert all("build_release_notes.py" not in step.get("run", "") for step in gate["steps"])
+    notes_step = next(step for step in publish["steps"] if "build_release_notes.py" in step.get("run", ""))
+    release_step = next(step for step in publish["steps"] if step.get("uses", "").startswith("softprops/action-gh-release@"))
+    assert publish["steps"].index(notes_step) < publish["steps"].index(release_step)
+    assert notes_step["run"].split()[-1] == release_step["with"]["body_path"]
+    assert publish["steps"][0]["with"]["fetch-depth"] == "0"
     pre_outputs = jobs["pre-release-gate"]["outputs"]
     assert "ghcr_repo" in pre_outputs
     assert "dockerhub_repo" not in pre_outputs
